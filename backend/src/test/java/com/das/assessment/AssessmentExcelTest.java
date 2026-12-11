@@ -48,6 +48,52 @@ class AssessmentExcelTest {
         assertEquals(2,result.issues().size());
     }
 
+    @Test
+    void roundTripsFilledTemplateRowsAndLeavesOtherRowsBlank() throws Exception {
+        var view=assessment();
+        var evidence=List.of(new AssessmentExcel.EvidenceOption(10,"動作記録"));
+        byte[] template=AssessmentTemplate.write(view,evidence,new YeasCatalog.Catalog(null,false,0,java.util.Map.of()));
+        var blank=AssessmentExcel.preview(upload(template),view,evidence);
+        assertTrue(blank.marks().isEmpty());
+        assertTrue(blank.issues().isEmpty());
+        assertEquals(4,blank.blank());
+        try (var book=new XSSFWorkbook(new java.io.ByteArrayInputStream(template));var bytes=new ByteArrayOutputStream()) {
+            var sheet=book.getSheet("評価明細");
+            assertEquals("0001",sheet.getRow(2).getCell(2).getStringCellValue());
+            assertEquals("TL-01",sheet.getRow(2).getCell(5).getStringCellValue());
+            assertEquals(8,sheet.getRow(2).getCell(7).getNumericCellValue());
+            assertEquals(1,sheet.getDataValidations().size());
+            assertEquals("動作記録",book.getSheet("記入方法・評価根拠").getRow(7).getCell(1).getStringCellValue());
+            var role=sheet.getRow(2);
+            role.createCell(8).setCellValue("A");
+            role.createCell(9).setCellValue("10");
+            role.createCell(10).setCellValue("資料を照合");
+            sheet.getRow(3).createCell(8).setCellValue("未評価");
+            book.write(bytes);
+            var preview=AssessmentExcel.preview(upload(bytes.toByteArray()),view,evidence);
+            assertEquals(2,preview.blank());
+            assertTrue(preview.issues().isEmpty());
+            assertEquals(new AssessmentService.Change(11,"TL-01",Scoring.Grade.A,10L,"資料を照合",null),preview.marks().getFirst().change());
+            assertNull(preview.marks().getLast().change().grade());
+            var sharedName=new AssessmentService.View(view.sessionId(),99L,view.teamName(),view.className(),view.rubricId(),view.phase(),
+                view.revision(),false,view.items(),view.members(),view.marks(),view.result());
+            var otherTeam=AssessmentExcel.preview(upload(bytes.toByteArray()),sharedName,evidence);
+            assertEquals(1,otherTeam.issues().size());
+            assertTrue(otherTeam.marks().isEmpty());
+        }
+    }
+
+    @Test
+    void importsAssessmentWithoutOptionalEvidence() throws Exception {
+        var preview=AssessmentExcel.preview(file(new String[][]{
+            {"評価項目ID","評価","評価証拠ID","評価証拠名","判断理由","YAY標準評価基準（参照）","配点"},
+            {"TEAM-01","A","","","講師が成果を直接確認","この列は参照情報","999"}
+        }),assessment(),List.of());
+        assertTrue(preview.issues().isEmpty());
+        assertEquals(new BigDecimal("4.0"),preview.marks().getFirst().points());
+        assertNull(preview.marks().getFirst().change().evidenceId());
+    }
+
     private AssessmentService.View assessment() {
         return new AssessmentService.View(1,1,"対象","前期クラス","2026-LATE-v1","FINAL",0,false,List.of(
             new AssessmentService.Item("TEAM-01","TEAM","要件定義","",5,1,4),
@@ -66,8 +112,11 @@ class AssessmentExcelTest {
                 for(int j=0;j<rows[i].length;j++) row.createCell(j).setCellValue(rows[i][j]);
             }
             workbook.write(output);
-            return new MockMultipartFile("file","evaluation.xlsx",
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",output.toByteArray());
+            return upload(output.toByteArray());
         }
+    }
+
+    private MockMultipartFile upload(byte[] bytes) {
+        return new MockMultipartFile("file","evaluation.xlsx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",bytes);
     }
 }

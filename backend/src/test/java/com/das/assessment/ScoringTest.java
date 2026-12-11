@@ -46,11 +46,13 @@ class ScoringTest {
         assertEquals(new BigDecimal("34"),Scoring.roleAverage(scores("36","32")));
         assertEquals(new BigDecimal("32.04"),Scoring.roleAverage(scores("36","32","30","31","31.2")));
         assertEquals(new BigDecimal("40"),Scoring.roleAverage(scores("40")));
+        assertEquals(new BigDecimal("37.333333333333"),Scoring.roleAverage(scores("40","32","40")));
+        assertEquals(new BigDecimal("33"),Scoring.roleAverage(scores("40","32","28","32")));
     }
 
     @Test
     void teamMaxima() {
-        for (int size : List.of(1,4,5)) {
+        for (int size : List.of(1,2,3,4,5)) {
             var result=Scoring.summarize(java.util.Collections.nCopies(size,new BigDecimal("100")));
             assertEquals(size*100,result.maximum());
             assertEquals(new BigDecimal("100.00"),result.average());
@@ -64,8 +66,16 @@ class ScoringTest {
         assertThrows(IllegalArgumentException.class,()->Scoring.summarize(scores("-1")));
         assertThrows(IllegalArgumentException.class,()->Scoring.summarize(List.of()));
         assertThrows(IllegalArgumentException.class,()->Scoring.roleAverage(scores("41")));
-        assertThrows(IllegalArgumentException.class,()->Scoring.roleAverage(scores("25","25","25")));
+        assertThrows(IllegalArgumentException.class,()->Scoring.roleAverage(List.of()));
+        assertThrows(IllegalArgumentException.class,()->Scoring.roleAverage(scores("25","25","25","25","25","25")));
         assertThrows(IllegalArgumentException.class,()->Scoring.Grade.valueOf("UNRATED"));
+    }
+
+    @Test
+    void scaledTeamAverageDoesNotRoundBeforeCalculatingTheRank() {
+        var result=Scoring.summarize(scores("5399.6","5400"),Scoring.ROLE_SCORE_SCALE);
+        assertEquals(new BigDecimal("90.00"),result.average());
+        assertEquals("A",result.rank());
     }
 
     private List<BigDecimal> scores(String... values) {

@@ -50,7 +50,7 @@ class AiJobs {
             throw invalid("評価項目に割り当てられた学生を指定してください。");
         }
         var requested=Set.copyOf(input.evidenceIds());
-        var evidence=db.sql("select id,left(notes,400) summary from evidence where team_id=:team and id in (:ids) order by id")
+        var evidence=db.sql("select id,left(notes,400) summary from assessment_evidence_catalog where team_id=:team and id in (:ids) order by id")
             .param("team",input.teamId()).param("ids",requested).query().listOfRows();
         if (evidence.size()!=requested.size()) throw invalid("チームに属する評価根拠を選択してください。");
         String prompt="""

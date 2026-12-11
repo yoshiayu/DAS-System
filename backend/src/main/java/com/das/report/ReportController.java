@@ -2,6 +2,8 @@ package com.das.report;
 
 import static com.das.ApiErrors.*;
 import java.io.*;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.*;
@@ -28,7 +30,7 @@ import org.springframework.web.util.HtmlUtils;
 class ReportController {
     private static final List<String> HEADERS = List.of("クラス","チーム","学籍番号","学生","担当役職","チーム点","役職点","個人点","総合点","ランク");
     private static final List<String> TEAM_HEADERS = List.of("チーム","アプリケーション","開発形式","合計","満点","平均","ランク","基準版","確定日時（JST）","評価者");
-    private static final List<String> DETAIL_HEADERS = List.of("チーム","学生ID","評価項目","配点","評価","得点","根拠ID","判断理由","評価項目ID","評価区分");
+    private static final List<String> DETAIL_HEADERS = List.of("チーム","学生ID","評価項目","配点","評価","得点","評価証拠ID","判断理由","評価項目ID","評価区分");
     private final AssessmentService assessments;
     private final JdbcClient db;
     private final Access access;
@@ -99,7 +101,7 @@ class ReportController {
                 """).params(sessionId,view.teamId()).query().listOfRows().stream().findFirst()
                 .orElseThrow(() -> conflict("評価が再開されました。最新の状態を確認してください。"));
             reportMetadata.add(view.teamName()+" · "+meta.get("project_name")+" · "+view.rubricId()+
-                " · "+meta.get("finalized_at")+" JST · "+meta.get("finalized_by"));
+                (view.yeasVersion()==null?"":" · "+view.yeasVersion())+" · "+meta.get("finalized_at")+" JST · "+meta.get("finalized_by"));
             if (studentId==null && role==null) {
                 var summary=view.result().summary();
                 teamRows.add(List.of(view.teamName(),meta.get("project_name"),(Integer)meta.get("format")==1?"個人開発":meta.get("format")+"名",
@@ -110,7 +112,7 @@ class ReportController {
                 var item = view.items().stream().filter(row -> row.code().equals(mark.itemCode())).findFirst().orElseThrow();
                 if (role!=null && !role.equals(item.category())) continue;
                 analysisRows.add(List.of(view.teamName(), Long.toString(mark.studentKey()),item.name(),item.points(),
-                    mark.grade().name(), mark.points(),Long.toString(mark.evidenceId()),mark.comment(),item.code(),item.category()));
+                    mark.grade().name(), mark.points(),Objects.toString(mark.evidenceId(),""),mark.comment(),item.code(),item.category()));
             }
         }
         var extra=new ArrayList<ReportSections.Table>();
@@ -286,7 +288,7 @@ class ReportController {
         markup.append("<h2>学生別総合得点（100点満点）</h2>");
         for (var row : rows) {
             markup.append("<div>").append(HtmlUtils.htmlEscape(row.get(3).toString())).append("　")
-                .append(row.get(8)).append("点</div><div class=track><div class=bar style='width:")
+                .append(pdfValue(row.get(8))).append("点</div><div class=track><div class=bar style='width:")
                 .append(row.get(8)).append("%'></div></div>");
         }
         if (rows.size()==1) {
@@ -357,9 +359,14 @@ class ReportController {
         html.append("</tr></thead><tbody>");
         for (var row : rows) {
             html.append("<tr>");
-            row.forEach(value -> html.append("<td>").append(HtmlUtils.htmlEscape(value.toString())).append("</td>"));
+            row.forEach(value -> html.append("<td>").append(HtmlUtils.htmlEscape(pdfValue(value))).append("</td>"));
             html.append("</tr>");
         }
         html.append("</tbody></table>");
+    }
+
+    private static String pdfValue(Object value) {
+        return value instanceof BigDecimal decimal && decimal.scale()>2
+            ? decimal.setScale(2,RoundingMode.HALF_UP).toPlainString() : value.toString();
     }
 }

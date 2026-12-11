@@ -14,7 +14,7 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 public class AssessmentService {
     public record Item(String code, String category, String name, String description, int points, int position, int sourcePage) {}
-    public record Mark(long studentKey, String itemCode, Scoring.Grade grade, long evidenceId, String comment,
+    public record Mark(long studentKey, String itemCode, Scoring.Grade grade, Long evidenceId, String comment,
                        String substituteActivity, BigDecimal points, String updatedBy) {}
     public record Member(long id, String name, String number, List<String> roles) {}
     public record Individual(long studentId, String name, String number, List<String> roles,
@@ -22,14 +22,19 @@ public class AssessmentService {
                              BigDecimal total, String rank) {}
     public record Result(List<Individual> individuals, Scoring.Summary summary, int gradedItems, int requiredItems) {}
     public record View(long sessionId, long teamId, String teamName, String className, String rubricId, String phase,
-                       int revision, boolean finalized, List<Item> items, List<Member> members, List<Mark> marks, Result result) {}
+                       int revision, boolean finalized, List<Item> items, List<Member> members, List<Mark> marks, Result result,String yeasVersion) {
+        View(long sessionId,long teamId,String teamName,String className,String rubricId,String phase,int revision,
+             boolean finalized,List<Item> items,List<Member> members,List<Mark> marks,Result result) {
+            this(sessionId,teamId,teamName,className,rubricId,phase,revision,finalized,items,members,marks,result,null);
+        }
+    }
     public record Change(@PositiveOrZero long studentKey, @NotBlank String itemCode, Scoring.Grade grade,
         @Positive Long evidenceId, @Size(max=4000) String comment, @Size(max=2000) String substituteActivity) {}
     public record Draft(@Positive long sessionId, @Positive long teamId, @PositiveOrZero int revision,
                         @NotEmpty @Size(max=120) List<@Valid Change> marks) {}
     public record Transition(@Positive long sessionId, @Positive long teamId, @PositiveOrZero int revision,
                              @Size(max=4000) String reason) {}
-    private record Session(String rubric, String phase, String teamName, String className, long classId, int format) {}
+    private record Session(String rubric, String phase, String teamName, String className, long classId, int format, String yeasVersion) {}
     private record Key(long student, String item) {}
 
     private final JdbcClient db;
@@ -53,10 +58,10 @@ public class AssessmentService {
     private Session session(long sessionId, long teamId) {
         access.requireTeam(teamId);
         return db.sql("""
-            select e.rubric_id,e.phase,t.name,c.name,t.class_id,t.format from evaluation_sessions e
+            select e.rubric_id,e.phase,t.name,c.name,t.class_id,t.format,e.yeas_version from evaluation_sessions e
             join teams t on t.class_id=e.class_id join classes c on c.id=t.class_id where e.id=? and t.id=?
             """).params(sessionId,teamId).query((rs,n) -> new Session(rs.getString(1),rs.getString(2),rs.getString(3),
-                rs.getString(4),rs.getLong(5),rs.getInt(6))).optional()
+                rs.getString(4),rs.getLong(5),rs.getInt(6),rs.getString(7))).optional()
             .orElseThrow(() -> missing("評価セッションが見つかりません。"));
     }
 
@@ -86,11 +91,11 @@ public class AssessmentService {
             where a.session_id=? and a.team_id=? order by a.student_key,a.item_code
             """).params(sessionId,teamId).query((rs,n) -> {
                 var grade = Scoring.Grade.valueOf(rs.getString(3));
-                return new Mark(rs.getLong(1),rs.getString(2),grade,rs.getLong(4),rs.getString(5),rs.getString(6),
+                return new Mark(rs.getLong(1),rs.getString(2),grade,rs.getObject(4,Long.class),rs.getString(5),rs.getString(6),
                     grade.points(rs.getInt(7)),rs.getString(8));
             }).list();
         return new View(sessionId,teamId,session.teamName(),session.className(),session.rubric(),session.phase(),
-            (int) state.get("revision"), false, items, members, marks, calculate(items,members,marks));
+            (int) state.get("revision"), false, items, members, marks, calculate(items,members,marks),session.yeasVersion());
     }
 
     private Map<Key,Item> expected(List<Item> items, List<Member> members) {
@@ -100,7 +105,7 @@ public class AssessmentService {
                 result.put(new Key(0,item.code()),item);
             } else {
                 for (Member member : members) {
-                    if (item.category().equals("INDIVIDUAL") || member.roles().contains(item.category())) {
+                    if (appliesToMember(item,member)) {
                         result.put(new Key(member.id(),item.code()),item);
                     }
                 }
@@ -109,22 +114,34 @@ public class AssessmentService {
         return result;
     }
 
+    static boolean appliesToMember(Item item,Member member) {
+        return item.category().equals("INDIVIDUAL") || member.roles().contains(item.category());
+    }
+
     private Result calculate(List<Item> items, List<Member> members, List<Mark> marks) {
         Map<Key,Item> expected = expected(items,members);
         Map<Key,Mark> recorded = new HashMap<>();
         for (Mark mark : marks) recorded.put(new Key(mark.studentKey(),mark.itemCode()),mark);
         BigDecimal common = categoryTotal(expected,recorded,0,"TEAM");
         List<Individual> people = new ArrayList<>();
+        List<BigDecimal> exactTotals = new ArrayList<>();
+        int scale=Scoring.ROLE_SCORE_SCALE;
         for (Member member : members) {
             BigDecimal personal = categoryTotal(expected,recorded,member.id(),"INDIVIDUAL");
             var roleTotals = member.roles().stream().map(role -> categoryTotal(expected,recorded,member.id(),role)).toList();
             BigDecimal role = roleTotals.isEmpty() || roleTotals.stream().anyMatch(Objects::isNull) ? null : Scoring.roleAverage(roleTotals);
             BigDecimal total = common == null || personal == null || role == null ? null : common.add(role).add(personal);
-            people.add(new Individual(member.id(),member.name(),member.number(),member.roles(),common,role,personal,total,
-                total == null ? null : Scoring.rank(total,1)));
+            String rank=null;
+            if (total!=null) {
+                BigDecimal exact=common.add(personal).multiply(BigDecimal.valueOf(scale))
+                    .add(Scoring.sum(roleTotals).multiply(BigDecimal.valueOf(scale/roleTotals.size())));
+                exactTotals.add(exact);
+                rank=Scoring.rank(exact,scale);
+            }
+            people.add(new Individual(member.id(),member.name(),member.number(),member.roles(),common,role,personal,total,rank));
         }
-        boolean complete = !people.isEmpty() && people.stream().allMatch(person -> person.total() != null);
-        return new Result(people, complete ? Scoring.summarize(people.stream().map(Individual::total).toList()) : null,
+        boolean complete = !people.isEmpty() && exactTotals.size()==people.size();
+        return new Result(people, complete ? Scoring.summarize(exactTotals,scale) : null,
             recorded.size(),expected.size());
     }
 
@@ -185,8 +202,8 @@ public class AssessmentService {
                 .params(draft.sessionId(),draft.teamId(),change.studentKey(),change.itemCode()).update();
             return;
         }
-        if (change.evidenceId() == null || change.comment() == null || change.comment().isBlank()) {
-            throw invalid("採点する項目には評価根拠と判断理由を入力してください。");
+        if (change.comment() == null || change.comment().isBlank()) {
+            throw invalid("採点する項目には判断理由を入力してください。");
         }
         if (change.substituteActivity() != null && (session.format() != 1 || change.studentKey() == 0)) {
             throw invalid("活動の置き換えは個人開発の個別項目に入力してください。");
@@ -248,7 +265,7 @@ public class AssessmentService {
             throw conflict("必須評価項目とチーム編成を確認してください。");
         }
         View snapshot = new View(before.sessionId(),before.teamId(),before.teamName(),before.className(),
-            before.rubricId(),before.phase(),before.revision()+1,true,before.items(),before.members(),before.marks(),before.result());
+            before.rubricId(),before.phase(),before.revision()+1,true,before.items(),before.members(),before.marks(),before.result(),before.yeasVersion());
         String snapshotJson = json.writeValueAsString(snapshot);
         db.sql("""
             update team_assessments a set revision=revision+1,finalized_at=now(),finalized_by=?,snapshot=?::jsonb,

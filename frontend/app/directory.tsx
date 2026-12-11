@@ -67,11 +67,14 @@ export function Students({ school, classes, canWrite, run, pending }: Controls &
   </Panel>}
   {canWrite && <div className="two-columns"><Panel title={edit?"学生を編集":"学生を登録"} action={edit && <button className="button secondary small" onClick={() => setEdit(null)}>新規登録へ</button>}>
     <Form key={edit?.id ?? 0} submit={values => run(async () => {
+      const clearOptional=values.get("clearOptional")==="on";
+      const retain=<T,>(value:T|null,previous:T|null|undefined)=>value??(clearOptional?null:previous??null);
       const input=studentSchema.safeParse({ studentNumber: field(values,"number"), name: field(values,"name"),githubLogin: field(values,"github")||null });
       if (!input.success) throw new Error("学籍番号、氏名、GitHubアカウントを確認してください。");
-      await write(edit?`/students/${edit.id}`:"/students",{ classId: school.id,...input.data,yearLevel:Number(values.get("yearLevel"))||null,
-        githubUserId:Number(values.get("githubUserId"))||null,commitEmail:field(values,"commitEmail")||null,
-        responsibility:field(values,"responsibility")||null,notes:field(values,"notes")||null },edit?"PUT":"POST");
+      await write(edit?`/students/${edit.id}`:"/students",{ classId: school.id,...input.data,
+        githubLogin:retain(input.data.githubLogin,edit?.githubLogin),yearLevel:retain(Number(values.get("yearLevel"))||null,edit?.yearLevel),
+        githubUserId:retain(Number(values.get("githubUserId"))||null,edit?.githubUserId),commitEmail:retain(field(values,"commitEmail")||null,edit?.commitEmail),
+        responsibility:retain(field(values,"responsibility")||null,edit?.responsibility),notes:retain(field(values,"notes")||null,edit?.notes) },edit?"PUT":"POST");
       if (edit) setEdit(null);
     })}>
       <Field label="学籍番号"><input name="number" required maxLength={40} defaultValue={edit?.studentNumber}/></Field>
@@ -84,10 +87,11 @@ export function Students({ school, classes, canWrite, run, pending }: Controls &
         <Field label="担当機能"><input name="responsibility" maxLength={500} defaultValue={edit?.responsibility??""}/></Field>
         <Field label="備考"><textarea name="notes" maxLength={2000} defaultValue={edit?.notes??""}/></Field></div>
       </details>
+      {edit && <label className="actions full"><input name="clearOptional" type="checkbox"/>空欄にした任意項目を削除する</label>}
       <div className="actions"><button className="button primary" disabled={pending}><Plus size={16}/>{edit?"変更を保存":"登録"}</button></div>
     </Form>
       {edit && <>
-        <p className="note">学籍番号の訂正や任意項目の削除は、この個別編集画面で行います。任意項目を空欄にして保存すると削除します。</p>
+        <p className="note">学籍番号の訂正と、任意項目の明示的な削除は個別編集で行います。</p>
         {classes.length>1 && <div className="stack student-transfer">
           <Field label="移動先のクラス"><select value={targetClass} onChange={event=>setTargetClass(event.target.value)}>
             <option value="">クラスを選択</option>{classes.filter(item=>item.id!==school.id).map(item=>
@@ -116,7 +120,9 @@ export function Teams({ school, teams, roles, canWrite, run, pending }: Controls
     <Panel title="チーム一覧">{teams.length ? <div className="table-wrap"><table><thead><tr><th>チーム</th><th>アプリケーション</th><th>人数</th><th>ベースライン</th><th>操作</th></tr></thead>
       <tbody>{teams.map(team => <tr key={team.id}><td>{team.name}</td><td>{team.project_name}</td><td>{team.format}名</td><td>{team.baseline_ref ?? "—"}</td>
       <td>{canWrite && <button className="button secondary small" onClick={() => setEdit(team)}><Pencil size={13}/>編集</button>}</td></tr>)}</tbody></table></div> : <Empty title="チームが登録されていません"/>}</Panel>
-    {canWrite && (!edit || members.data) && <Panel title={edit?"チーム・役職の編集":"チームを登録"} action={edit && <button className="button secondary small" onClick={() => setEdit(null)}>新規登録へ</button>}>
+    {canWrite && (!edit || members.data) && <Panel title={edit?"チーム・役職の編集":"チームを登録"}
+      detail="1〜5名で編成します。同じ学生を複数の役職に選ぶと兼務になります。"
+      action={edit && <button className="button secondary small" onClick={() => setEdit(null)}>新規登録へ</button>}>
       <Form key={edit?.id ?? 0} submit={data => run(async () => {
         const assignments = new Map<number,string[]>();
         roles.forEach(role => {
@@ -124,7 +130,7 @@ export function Teams({ school, teams, roles, canWrite, run, pending }: Controls
           assignments.set(id,[...(assignments.get(id) ?? []),role.code]);
         });
         const format = Number(data.get("format"));
-        if (assignments.size!==format || assignments.has(0) || roles.length!==5) throw new Error("5役職を開発形式に合う人数で割り当ててください。");
+        if (assignments.size!==format || assignments.has(0) || roles.length!==5) throw new Error("5役職すべての担当者を選び、担当する学生の人数を開発形式と一致させてください。");
         await write(edit?`/teams/${edit.id}`:"/teams",{ classId:school.id,name:field(data,"name"),projectName:field(data,"project"),
           baselineRef:field(data,"baseline")||null,developmentTheme:field(data,"theme")||null,
           developmentPurpose:field(data,"purpose")||null,startDate:field(data,"startDate")||null,endDate:field(data,"endDate")||null,
@@ -133,7 +139,10 @@ export function Teams({ school, teams, roles, canWrite, run, pending }: Controls
       })}>
         <Field label="チーム名"><input name="name" required maxLength={120} defaultValue={edit?.name}/></Field>
         <Field label="アプリケーション名"><input name="project" required maxLength={160} defaultValue={edit?.project_name}/></Field>
-        <Field label="開発形式"><select name="format" defaultValue={edit?.format ?? 5}><option value={5}>5名チーム</option><option value={4}>4名チーム</option><option value={1}>個人開発</option></select></Field>
+        <Field label="開発形式"><select name="format" required defaultValue={edit?.format ?? ""}>
+          <option value="">人数を選択</option><option value={1}>1名（個人開発）</option>
+          {[2,3,4,5].map(size=><option key={size} value={size}>{size}名チーム</option>)}
+        </select></Field>
         <Field label="提供時点のコミット・タグ"><input name="baseline" maxLength={100} defaultValue={edit?.baseline_ref ?? ""}/></Field>
         <details className="full"><summary>開発テーマ・期間・難易度</summary><div className="form-grid">
           <Field label="開発テーマ"><input name="theme" maxLength={200} defaultValue={edit?.development_theme??""}/></Field>

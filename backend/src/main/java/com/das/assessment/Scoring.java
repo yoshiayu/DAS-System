@@ -5,6 +5,8 @@ import java.math.RoundingMode;
 import java.util.List;
 
 public final class Scoring {
+    // 60 is divisible by every possible number of roles held by a student (1–5).
+    static final int ROLE_SCORE_SCALE = 60;
     private Scoring() {}
 
     public enum Grade {
@@ -25,20 +27,30 @@ public final class Scoring {
     }
 
     public static BigDecimal roleAverage(List<BigDecimal> values) {
-        if (!List.of(1,2,5).contains(values.size()) || values.stream().anyMatch(v -> !inRange(v, 40))) {
+        if (values.isEmpty() || values.size()>5 || values.stream().anyMatch(v -> !inRange(v, 40))) {
             throw new IllegalArgumentException("役職点または担当役職数が範囲外です。");
         }
-        return sum(values).divide(BigDecimal.valueOf(values.size()));
+        return divideForDisplay(sum(values),values.size());
     }
 
     public static Summary summarize(List<BigDecimal> individualTotals) {
-        if (individualTotals.isEmpty() || individualTotals.stream().anyMatch(v -> !inRange(v, 100))) {
+        return summarize(individualTotals,1);
+    }
+
+    static Summary summarize(List<BigDecimal> individualTotals,int unitsPerPoint) {
+        if (individualTotals.isEmpty() || individualTotals.stream().anyMatch(v -> !inRange(v, 100*unitsPerPoint))) {
             throw new IllegalArgumentException("総合点が範囲外か、未入力です。");
         }
         int count = individualTotals.size();
         BigDecimal total = sum(individualTotals);
-        return new Summary(total, 100 * count, total.divide(BigDecimal.valueOf(count), 2, RoundingMode.HALF_UP),
-            rank(total, count));
+        int divisor=unitsPerPoint*count;
+        return new Summary(divideForDisplay(total,unitsPerPoint),100*count,
+            total.divide(BigDecimal.valueOf(divisor),2,RoundingMode.HALF_UP),rank(total,divisor));
+    }
+
+    private static BigDecimal divideForDisplay(BigDecimal total,int divisor) {
+        try { return total.divide(BigDecimal.valueOf(divisor)); }
+        catch (ArithmeticException repeatingDecimal) { return total.divide(BigDecimal.valueOf(divisor),12,RoundingMode.HALF_UP); }
     }
 
     public static String rank(BigDecimal total, int divisor) {

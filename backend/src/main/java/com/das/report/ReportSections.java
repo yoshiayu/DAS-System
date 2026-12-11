@@ -158,10 +158,10 @@ class ReportSections {
                 from deliverables where team_id=? order by category
                 """).param(view.teamId()).query().listOfRows().forEach(row->deliverables.add(List.of(view.teamName(),
                     row.get("category"),row.get("title"),row.get("submitted"))));
-            List<Long> ids=details.stream().filter(row->row.get(0).equals(view.teamName())).map(row->Long.valueOf(row.get(6).toString()))
+            List<Long> ids=details.stream().filter(row->row.get(0).equals(view.teamName())).filter(row->!row.get(6).toString().isEmpty()).map(row->Long.valueOf(row.get(6).toString()))
                 .distinct().toList();
             if (!ids.isEmpty()) db.sql("""
-                select id,title,coalesce(source_url,'') url from evidence where team_id=:team and id in (:ids) order by id
+                select id,title,coalesce(source_url,'') url from assessment_evidence_catalog where team_id=:team and id in (:ids) order by id
                 """).param("team",view.teamId()).param("ids",ids).query().listOfRows()
                 .forEach(row->evidence.add(List.of(view.teamName(),row.get("id"),row.get("title"),row.get("url"))));
         }
@@ -175,6 +175,6 @@ class ReportSections {
             new Table("DB設計分析",List.of("チーム","分析ID","ファイル","テーブル","主キー","外部キー","UNIQUE","NOT NULL"),database),
             new Table("テスト結果の記録",List.of("チーム","分析ID","ファイル","形式","件数","成功","失敗","エラー","保留","行カバレッジ"),tests),
             new Table("提出物確認",List.of("チーム","区分","資料名","提出日時（JST）"),deliverables),
-            new Table("評価根拠",List.of("チーム","根拠ID","資料名","参照URL"),evidence));
+            new Table("評価証拠",List.of("チーム","評価証拠ID","資料名","参照URL"),evidence));
     }
 }

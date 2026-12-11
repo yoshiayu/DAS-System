@@ -179,9 +179,9 @@ class SchoolService {
         if (input.startDate()!=null && input.endDate()!=null && input.endDate().isBefore(input.startDate())) {
             throw invalid("開発終了日は開始日以降にしてください。");
         }
-        if (!Set.of(1,4,5).contains(input.format()) || input.members().size() != input.format()
+        if (input.format()<1 || input.format()>5 || input.members().size() != input.format()
             || input.members().stream().map(MemberInput::studentId).distinct().count() != input.format()) {
-            throw invalid("開発形式に応じて1名、4名または5名を登録してください。");
+            throw invalid("チームは1〜5名で編成し、選択した人数と役職の担当者数を一致させてください。");
         }
         var roles = input.members().stream().flatMap(member -> member.roles().stream()).toList();
         var roleMaster = new HashSet<>(db.sql("select code from role_master").query(String.class).list());

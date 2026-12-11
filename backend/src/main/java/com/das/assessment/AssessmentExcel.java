@@ -13,15 +13,19 @@ final class AssessmentExcel {
         Map.entry("studentId",List.of("学生ID","studentId")),
         Map.entry("student",List.of("学籍番号","学生番号","学生","氏名","メンバー","studentNumber")),
         Map.entry("grade",List.of("評価","講師評価","評価段階","判定","grade")),
-        Map.entry("evidence",List.of("根拠ID","根拠名","根拠","評価根拠","evidenceId")),
+        Map.entry("evidenceId",List.of("評価証拠ID","根拠ID","evidenceId")),
+        Map.entry("evidenceName",List.of("評価証拠名","根拠名","根拠","評価根拠")),
         Map.entry("comment",List.of("判断理由","評価理由","講師コメント","コメント","comment")),
-        Map.entry("substitute",List.of("置き換え活動","代替活動","substituteActivity"))
+        Map.entry("substitute",List.of("置き換え活動","代替活動","substituteActivity")),
+        Map.entry("template",List.of("DASテンプレート版")),
+        Map.entry("session",List.of("評価セッションID")),
+        Map.entry("teamId",List.of("チームID"))
     );
 
     record EvidenceOption(long id,String title) {}
     record Issue(String location,String message) {}
     record Imported(AssessmentService.Change change,BigDecimal points,String location) {}
-    record Preview(List<Imported> marks,List<Issue> issues,int skipped) {}
+    record Preview(List<Imported> marks,List<Issue> issues,int skipped,int blank) {}
     private record MarkKey(long student,String item) {}
 
     private AssessmentExcel() {}
@@ -32,9 +36,19 @@ final class AssessmentExcel {
         var issues=new ArrayList<Issue>();
         var duplicate=new HashSet<MarkKey>();
         int skipped=0;
+        int blank=0;
         for (var row:rows) {
-            if (!row.get("team").isEmpty() && !row.get("team").equals(view.teamName())) {
+            boolean template=!row.get("template").isEmpty();
+            if (template && (!AssessmentTemplate.VERSION.equals(row.get("template")) ||
+                    !Long.toString(view.sessionId()).equals(row.get("session")) || !Long.toString(view.teamId()).equals(row.get("teamId")))) {
+                return new Preview(List.of(),List.of(new Issue(row.location(),"この評価セッション・チーム用のテンプレートをダウンロードしてください。")),0,0);
+            }
+            if (!template && !row.get("team").isEmpty() && !row.get("team").equals(view.teamName())) {
                 skipped++;
+                continue;
+            }
+            if (template && List.of("grade","evidenceId","evidenceName","comment","substitute").stream().allMatch(key->row.get(key).isEmpty())) {
+                blank++;
                 continue;
             }
             try {
@@ -48,7 +62,7 @@ final class AssessmentExcel {
                 issues.add(new Issue(row.location(),error.getMessage()));
             }
         }
-        return new Preview(marks,issues,skipped);
+        return new Preview(marks,issues,skipped,blank);
     }
 
     private static AssessmentService.Change convert(ExcelRows.Row row,AssessmentService.View view,List<EvidenceOption> evidence) {
@@ -76,9 +90,12 @@ final class AssessmentExcel {
             throw new IllegalArgumentException("置き換え活動は個人開発の個別項目に指定してください。");
         }
         Long proof=null;
-        if (!row.get("evidence").isEmpty()) {
-            proof=one(evidence.stream().filter(option -> row.get("evidence").equals(Long.toString(option.id()))
-                || same(row.get("evidence"),option.title())).toList(),"チームの評価根拠を特定できません。根拠IDまたは根拠名を確認してください。").id();
+        String evidenceId=row.get("evidenceId"),evidenceName=row.get("evidenceName");
+        if (!evidenceId.isEmpty() || !evidenceName.isEmpty()) {
+            proof=one(evidence.stream().filter(option -> (evidenceId.isEmpty() || evidenceId.equals(Long.toString(option.id()))
+                    || !row.get("template").equals(AssessmentTemplate.VERSION) && same(evidenceId,option.title()))
+                && (evidenceName.isEmpty() || same(evidenceName,option.title()) || evidenceName.equals(Long.toString(option.id())))).toList(),
+                "このチームの評価証拠を特定できません。評価証拠IDまたは名称を確認してください。").id();
         }
         if (row.get("grade").isEmpty()) throw new IllegalArgumentException("評価段階が空欄です。未評価にする場合は「未評価」と入力してください。");
         return new AssessmentService.Change(target,item.code(),grade(row.get("grade")),proof,reason,

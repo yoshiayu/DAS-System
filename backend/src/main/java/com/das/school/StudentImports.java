@@ -72,8 +72,12 @@ class StudentImports {
             } catch(DataIntegrityViolationException failure) {
                 LoggerFactory.getLogger(StudentImports.class).warn("Roster import rejected for class {} at source line {}",
                     input.classId(),row.source().line());
-                throw conflict(row.source().location()+"、学籍番号 "+row.studentNumber()+
+                var error=conflict(row.source().location()+"、学籍番号 "+row.studentNumber()+
                     " の登録・更新が競合しました。名簿を再読み込みしてプレビューからやり直してください。全件を取り消しました。");
+                Counts counts=current.counts();
+                error.getBody().setProperty("counts",new Counts(counts.total(),0,0,counts.unchanged(),
+                    counts.total()-counts.unchanged()-1,1,0));
+                throw error;
             }
         }
         return new Result(true,current.counts(),null);

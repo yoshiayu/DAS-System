@@ -32,11 +32,13 @@ class EvidenceController {
                          @Size(max=2000) String sourceUrl, @NotBlank @Size(max=10000) String notes) {}
     record CheckInput(@Positive long teamId, @NotBlank String rubricId, @NotBlank String status,
                       @NotNull @Size(max=4000) String note) {}
+    record CheckEdit(@NotBlank String code,@NotBlank String status,@NotNull @Size(max=4000) String note) {}
+    record CheckBatch(@Positive long teamId,@NotBlank String rubricId,@NotEmpty @Size(max=61) List<@NotNull @Valid CheckEdit> checks) {}
 
     @GetMapping("/evidence")
     List<Map<String,Object>> evidence(@RequestParam long teamId) {
         access.requireTeam(teamId);
-        return db.sql("select * from evidence where team_id=? order by id desc").param(teamId).query().listOfRows();
+        return db.sql("select * from assessment_evidence_catalog where team_id=? order by id desc").param(teamId).query().listOfRows();
     }
 
     @PostMapping("/evidence")
@@ -79,6 +81,10 @@ class EvidenceController {
             source_url=excluded.source_url,submitted_at=excluded.submitted_at,file_name=excluded.file_name,
             file_content=excluded.file_content returning id
             """).params(teamId,category,title.strip(),url,submittedAt,filename,bytes).query(Long.class).single();
+        db.sql("""
+            insert into evidence(team_id,title,notes,deliverable_id) values (?,?,'提出物を参照',?)
+            on conflict(deliverable_id) do nothing
+            """).params(teamId,title.strip(),id).update();
         access.audit(classId,"DELIVERABLE_SAVED",Long.toString(id));
         return Map.of("id",id);
     }
@@ -128,8 +134,9 @@ class EvidenceController {
         requireRubric(classId,rubricId);
         return db.sql("""
             select c.code,c.category,c.name,c.description,c.due_date,c.source_page,
+            to_char(c.due_date + time '23:59','YYYY/MM/DD HH24:MI') due_label,
             coalesce(d.status,'UNREVIEWED') status,coalesce(d.note,'') note,
-            (coalesce(f.submitted_at,statement_timestamp()) at time zone 'Asia/Tokyo')::date > c.due_date overdue
+            coalesce(f.submitted_at,statement_timestamp()) >= ((c.due_date+1)::timestamp at time zone 'Asia/Tokyo') overdue
             from checklist_items c left join deliverable_checks d on d.rubric_id=c.rubric_id and d.item_code=c.code and d.team_id=:team
             left join deliverables f on f.team_id=:team and f.category=c.category
             where c.rubric_id=:rubric order by c.source_page, c.category desc, c.position
@@ -140,14 +147,28 @@ class EvidenceController {
     @PreAuthorize(WRITE)
     @Transactional
     void saveCheck(@PathVariable String code, @RequestBody @Valid CheckInput input) {
-        long classId = access.requireTeam(input.teamId());
+        saveChecks(new CheckBatch(input.teamId(),input.rubricId(),List.of(new CheckEdit(code,input.status(),input.note()))));
+    }
+
+    @PutMapping("/deliverable-checks/batch")
+    @PreAuthorize(WRITE)
+    @Transactional
+    void saveChecks(@RequestBody @Valid CheckBatch input) {
+        long classId=access.requireTeam(input.teamId());
         requireRubric(classId,input.rubricId());
-        if (!STATUSES.contains(input.status())) throw invalid("確認状態が不正です。");
-        db.sql("""
-            insert into deliverable_checks values (?,?,?,?,?)
-            on conflict(team_id,rubric_id,item_code) do update set status=excluded.status,note=excluded.note
-            """).params(input.teamId(),input.rubricId(),code,input.status(),input.note()).update();
-        access.audit(classId,"CHECKLIST_UPDATED",code);
+        var codes=input.checks().stream().map(CheckEdit::code).toList();
+        if (new HashSet<>(codes).size()!=codes.size() || input.checks().stream().anyMatch(row->!STATUSES.contains(row.status())))
+            throw invalid("チェック項目の重複または確認状態の誤りがあります。");
+        long known=db.sql("select count(*) from checklist_items where rubric_id=:rubric and code in (:codes)")
+            .param("rubric",input.rubricId()).param("codes",codes).query(Long.class).single();
+        if (known!=codes.size()) throw invalid("指定された評価基準に含まれないチェック項目があります。");
+        for (var row:input.checks().stream().sorted(Comparator.comparing(CheckEdit::code)).toList()) {
+            db.sql("""
+                insert into deliverable_checks(team_id,rubric_id,item_code,status,note) values (?,?,?,?,?)
+                on conflict(team_id,rubric_id,item_code) do update set status=excluded.status,note=excluded.note
+                """).params(input.teamId(),input.rubricId(),row.code(),row.status(),row.note()).update();
+        }
+        access.audit(classId,"CHECKLIST_UPDATED",String.join(",",codes));
     }
 
     private void requireRubric(long classId, String rubricId) {

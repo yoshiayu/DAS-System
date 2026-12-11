@@ -64,7 +64,9 @@ final class StudentImportFiles {
                 int line=1;
                 int consumed=0;
                 for (var record:csv) {
-                    while (consumed<record.getCharacterPosition()) {
+                    // Commons CSV positions the record before any skipped empty lines.
+                    while (consumed<record.getCharacterPosition() || consumed<source.length() &&
+                           (source.charAt(consumed)=='\r' || source.charAt(consumed)=='\n')) {
                         char character=source.charAt(consumed++);
                         if (character=='\n' || character=='\r' && (consumed==source.length() || source.charAt(consumed)!='\n')) line++;
                     }

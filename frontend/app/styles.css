@@ -135,3 +135,10 @@ input[type=file]{padding:6px}
 
 .chart-figure{margin:0}.chart-tools{justify-content:flex-end;margin:0 0 4px}.chart-figure:fullscreen{background:white;padding:24px}.chart-figure:fullscreen .chart{height:calc(100vh - 85px)}
 @media print{.chart-tools{display:none}}
+
+.yeas-criterion{margin-top:8px;min-width:13rem;max-width:30rem}
+.yeas-criterion summary{cursor:pointer;color:var(--accent);font-size:12px}
+.yeas-criterion dl{display:grid;gap:4px;margin:8px 0}
+.yeas-criterion dt{font-weight:700}
+.yeas-criterion dd{margin:0 0 6px;white-space:normal;overflow-wrap:anywhere}
+.yeas-criterion ul{padding-left:16px;white-space:normal}

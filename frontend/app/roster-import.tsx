@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Download, Upload } from "lucide-react";
-import { api, write } from "./api";
+import { ApiError, api, write } from "./api";
 import type { Runner } from "./directory";
 import { Field, Form, Panel } from "./ui";
 
@@ -15,7 +15,7 @@ type Plan = {
   changes:{column:string;before:string|null;after:string|null}[];
 };
 type Preview = {classId:number;mode:Mode;rows:Plan[];counts:Counts;revision:string};
-type Result = {applied:boolean;counts:Counts;preview:Preview|null};
+type Result = {applied:boolean;counts:Counts;preview:Preview|null;message?:string};
 
 const actions:Record<Plan["action"],string>={INSERT:"新規登録",UPDATE:"更新",UNCHANGED:"変更なし",ERROR:"エラー"};
 
@@ -88,7 +88,7 @@ export function RosterImport({classId,run,pending}: {classId:number;run:Runner;p
 
       {result && <section className="stack" aria-label="インポート実行結果">
         {result.applied ? <strong>インポート実行結果</strong> :
-          <p className="alert" role="alert">名簿の状態が変わりました。更新したプレビューを確認してください。</p>}
+          <p className="alert" role="alert">{result.message??"名簿の状態が変わりました。更新したプレビューを確認してください。"}</p>}
         <Totals counts={result.counts} preview={false}/>
       </section>}
 
@@ -111,12 +111,18 @@ export function RosterImport({classId,run,pending}: {classId:number;run:Runner;p
         </table></div>
         <div className="actions"><button className="button primary" disabled={pending || preview.counts.errors>0}
           onClick={()=>void run(async()=>{
-            const response=await write<Result>("/students/import",{
-              classId,mode:preview.mode,rows:preview.rows.map(row=>row.source),revision:preview.revision,
-            });
-            setResult(response);
-            setPreview(response.preview);
-          })}>一括登録・更新</button></div>
+            try {
+              const response=await write<Result>("/students/import",{
+                classId,mode:preview.mode,rows:preview.rows.map(row=>row.source),revision:preview.revision,
+              });
+              setResult(response);
+              setPreview(response.preview);
+            } catch (error) {
+              if (!(error instanceof ApiError) || error.status!==409 || !error.details?.counts) throw error;
+              setResult({applied:false,counts:error.details.counts as Counts,preview:null,message:error.message});
+              setPreview(null);
+            }
+          },"")}>一括登録・更新</button></div>
       </section>}
     </div>
   </Panel>;

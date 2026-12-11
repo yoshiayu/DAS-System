@@ -5,13 +5,13 @@ export type Team = { id: number; class_id: number; name: string; project_name: s
 export type MemberOption = { id: number; name: string; student_number: string; roles: string };
 export type Role = { code: string; name: string; responsibility: string };
 export type Item = { code: string; category: string; name: string; description: string; points: number; position: number; sourcePage: number };
-export type Evidence = { id: number; title: string; notes: string; source_url: string | null };
-export type Mark = { studentKey: number; itemCode: string; grade: string; evidenceId: number; comment: string; substituteActivity?: string | null; points: number };
+export type Evidence = { id: number; title: string; notes: string; source_url: string | null; deliverable_id?:number|null; file_name?:string|null };
+export type Mark = { studentKey: number; itemCode: string; grade: string; evidenceId: number | null; comment: string; substituteActivity?: string | null; points: number };
 export type Member = { id: number; name: string; number: string; roles: string[] };
 export type Individual = { studentId: number; name: string; number: string; roles: string[]; teamPoints: number | null; rolePoints: number | null; individualPoints: number | null; total: number | null; rank: string | null };
 export type Summary = { total: number; maximum: number; average: number; rank: string };
-export type Assessment = { sessionId: number; teamId: number; teamName: string; className: string; rubricId: string; phase: string; revision: number; finalized: boolean; items: Item[]; members: Member[]; marks: Mark[]; result: { individuals: Individual[]; summary: Summary | null; gradedItems: number; requiredItems: number } };
-export type Check = { code: string; category: string; name: string; description: string; due_date: string; status: string; note: string; overdue: boolean };
+export type Assessment = { sessionId: number; teamId: number; teamName: string; className: string; rubricId: string; yeasVersion?:string|null; phase: string; revision: number; finalized: boolean; items: Item[]; members: Member[]; marks: Mark[]; result: { individuals: Individual[]; summary: Summary | null; gradedItems: number; requiredItems: number } };
+export type Check = { code: string; category: string; name: string; description: string; due_date: string; due_label:string; status: string; note: string; overdue: boolean };
 export type Deliverable = { id: number; title: string; category: string; source_url: string | null; submitted_at: string | null; file_name: string | null };
 export type Repository = { id: number; owner: string; repo: string; ref: string };
 export type Job = { id: number; kind: string; status: string; error: string | null; completed_at?: string | null; result?: SourceResult | ActivityResult };
@@ -39,7 +39,7 @@ export const deliverableTypes: Record<string,string> = { REQUIREMENTS: "要件�
 export const checkStatus: Record<string,string> = { UNREVIEWED: "未確認", NOT_SUBMITTED: "未提出", SUBMITTED: "提出済み", INSUFFICIENT: "内容不足", VERIFIED: "確認済み", ACCESS_DENIED: "閲覧権限不足" };
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) { super(message); }
+  constructor(public status: number, message: string, public details?:Record<string,unknown>) { super(message); }
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -53,9 +53,9 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (typeof init?.body === "string") headers.set("Content-Type", "application/json");
   const result = await fetch("/api/v1" + path, { ...init, headers, cache: "no-store" });
   if (!result.ok) {
-    const problem = await result.json().catch(() => ({})) as { detail?: string };
+    const problem = await result.json().catch(() => ({})) as { detail?: string } & Record<string,unknown>;
     throw new ApiError(result.status, problem.detail ?? (result.status === 401
-      ? "ログイン情報を確認してください。" : result.status === 403 ? "操作に必要な権限がありません。" : result.status === 429 ? "試行回数の上限に達しました。時間を置いて再度お試しください。" : "操作を完了できませんでした。"));
+      ? "ログイン情報を確認してください。" : result.status === 403 ? "操作に必要な権限がありません。" : result.status === 429 ? "試行回数の上限に達しました。時間を置いて再度お試しください。" : "操作を完了できませんでした。"),problem);
   }
   if (result.status === 204 || !result.headers.get("content-type")?.includes("json")) return undefined as T;
   return result.json() as Promise<T>;

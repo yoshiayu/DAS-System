@@ -1,4 +1,5 @@
 import { expect,test,type APIRequestContext } from "@playwright/test";
+import { join } from "node:path";
 
 async function requestJson<T>(request:APIRequestContext,path:string,method="GET",data?:unknown,expected=200):Promise<T> {
   const headers:Record<string,string>={};
@@ -109,10 +110,62 @@ test("講師・閲覧権限と提出物・チェックリスト",async ({page,br
   }
 });
 
-test("CSVのプレビュー・更新と4名・5名チーム編成",async ({page})=>{
+test("YEASの全項目、評価証拠なしの採点、提出物の証拠化と一括確認",async ({page})=>{
+  test.skip(!password,"一時環境の管理者パスワードが必要です");
+  test.setTimeout(45_000);
+  const req=page.request;
+  const {school,session,team}=await fixture(req,null);
+  const yes=await requestJson<{version:string;published:boolean;criteria:Record<string,{grades:Record<string,string>}>}>(
+    req,`/yeas/catalog?classId=${school.id}`);
+  expect(yes.version).toBe("YEAS-v1.0-draft.1");
+  expect(yes.published).toBe(false);
+  expect(Object.keys(yes.criteria)).toHaveLength(107);
+  expect(Object.keys(yes.criteria["TEAM-01"].grades)).toHaveLength(6);
+  expect(await requestJson(req,`/evidence?teamId=${team.id}`)).toEqual([]);
+
+  await page.goto("/evaluation");
+  await page.getByLabel("クラス",{exact:true}).selectOption(String(school.id));
+  await page.getByRole("combobox",{name:"チーム",exact:true}).selectOption(String(team.id));
+  await expect(page.getByText(/YEAS-v1.0-draft.1（暫定版）/)).toBeVisible();
+  const row=page.getByRole("row").filter({has:page.getByLabel("要件定義の評価",{exact:true})});
+  await row.getByText("評価基準と段階別の判定条件").click();
+  await expect(row.getByText("確認ポイント")).toBeVisible();
+  await page.getByLabel("要件定義の評価",{exact:true}).selectOption("A");
+  await page.getByLabel("要件定義の判断理由").fill("講師が代表シナリオを直接確認");
+  await page.getByRole("button",{name:"下書きを保存"}).click();
+  await expect(page.getByRole("status")).toHaveText("評価の下書きを保存しました。");
+  const draft=await requestJson<{marks:{itemCode:string;evidenceId:number|null;points:number}[]}>(req,
+    `/assessments/teams/${team.id}?sessionId=${session.session_id}`);
+  expect(draft.marks[0]).toMatchObject({itemCode:"TEAM-01",evidenceId:null,points:4});
+
+  const csrf=await (await req.get("/api/v1/auth/csrf")).json() as {header:string;token:string};
+  const material=await req.post("/api/v1/deliverables",{headers:{[csrf.header]:csrf.token},multipart:{
+    teamId:String(team.id),category:"REQUIREMENTS",title:"提出した要件",sourceUrl:"https://example.invalid/requirements",
+  }});
+  expect(material.status()).toBe(200);
+  const saved=await material.json() as {id:number};
+  const evidence=await requestJson<{id:number;title:string;deliverable_id:number}[]>(req,`/evidence?teamId=${team.id}`);
+  expect(evidence).toMatchObject([{title:"提出した要件",deliverable_id:saved.id}]);
+
+  await page.getByRole("button",{name:"提出物・評価根拠",exact:true}).click();
+  const checklist=page.locator("section").filter({has:page.getByRole("heading",{name:"提出物チェックリスト",exact:true})});
+  const first=checklist.getByRole("row").filter({has:page.getByLabel("アプリケーション名の確認状態")});
+  await first.getByText("提出物の確認基準").click();
+  await expect(first.getByText("合格基準",{exact:true})).toBeVisible();
+  await expect(first).toContainText("2026/12/22 23:59");
+  await checklist.getByLabel("アプリケーション名の確認状態").selectOption("VERIFIED");
+  await checklist.getByLabel("チーム情報の確認状態").selectOption("SUBMITTED");
+  await checklist.getByRole("button",{name:"一括保存（2件）"}).click();
+  await expect(page.getByRole("status")).toHaveText("提出物のチェックを一括保存しました。");
+  const checks=await requestJson<{code:string;status:string}[]>(req,`/deliverable-checks?teamId=${team.id}&rubricId=${session.rubric_id}`);
+  expect(checks.find(row=>row.code==="REQUIREMENTS-01")?.status).toBe("VERIFIED");
+  expect(checks.find(row=>row.code==="REQUIREMENTS-02")?.status).toBe("SUBMITTED");
+});
+
+test("CSVのプレビュー・更新と2〜5名チームの役職兼務・採点",async ({page})=>{
   test.skip(!password,"一時環境の管理者パスワードが必要です");
   const req=page.request;
-  const {school,student}=await fixture(req,null);
+  const {school,session,student}=await fixture(req,null);
   await page.goto("/students");
   await page.getByLabel("クラス",{exact:true}).selectOption(String(school.id));
   const {readFile}=await import("node:fs/promises");
@@ -142,19 +195,63 @@ test("CSVのプレビュー・更新と4名・5名チーム編成",async ({page}
   expect((await applyRoster(req,csvPreview)).applied).toBe(true);
   const update=await requestJson<{name:string;yearLevel:number;responsibility:string}>(req,`/students/${student.id}`);
   expect(update).toMatchObject({name:"更新済み 学生",yearLevel:2,responsibility:"連携担当"});
-  for (const size of [4,5]) {
+  for (const size of [2,3,4,5]) {
     const ids:number[]=[];
     for (let i=0;i<size;i++) {
       const entry=await requestJson<{id:number}>(req,"/students","POST",{classId:school.id,studentNumber:`S-${size}-${i}`,name:`学生 ${size}-${i}`});
       ids.push(entry.id);
     }
-    const team=await requestJson<{id:number}>(req,"/teams","POST",{classId:school.id,name:`${size}名チーム`,projectName:"編成の確認",format:size,
-      developmentTheme:"検索機能",startDate:"2026-09-01",endDate:"2027-01-30",difficulty:"INTERMEDIATE",
-      members:ids.map((studentId,i)=>({studentId,roles:roles.filter((_,roleIndex)=>roleIndex%size===i)}))});
+    const name=`${size}名チーム`;
+    const assignments=ids.map((studentId,i)=>({studentId,roles:roles.filter((_,roleIndex)=>roleIndex%size===i)}));
+    if (size<=3) {
+      await page.goto("/teams");
+      await page.getByLabel("クラス",{exact:true}).selectOption(String(school.id));
+      await page.getByLabel("チーム名").fill(name);
+      await page.getByLabel("アプリケーション名").fill("編成の確認");
+      await page.getByLabel("開発形式").selectOption(String(size));
+      for (const [index,role] of roles.entries()) {
+        await page.getByLabel(new RegExp("^"+role+" ·")).selectOption(String(ids[index%size]));
+      }
+      await page.getByRole("button",{name:"登録",exact:true}).click();
+      await expect(page.getByRole("cell",{name,exact:true})).toBeVisible();
+    } else {
+      await requestJson(req,"/teams","POST",{classId:school.id,name,projectName:"編成の確認",format:size,
+        developmentTheme:"検索機能",startDate:"2026-09-01",endDate:"2027-01-30",difficulty:"INTERMEDIATE",members:assignments});
+    }
+    const teams=await requestJson<{id:number;name:string}[]>(req,`/classes/${school.id}/teams`);
+    const team=teams.find(row=>row.name===name)!;
     const members=await requestJson<{id:number;roles:string}[]>(req,`/teams/${team.id}/members`);
     expect(members).toHaveLength(size);
     expect(members.flatMap(member=>member.roles.split(",")).sort()).toEqual([...roles].sort());
-    expect(members.filter(member=>member.roles.includes(",")).length).toBe(size===4?1:0);
+    expect(members.filter(member=>member.roles.includes(",")).length).toBe(Math.min(size,5-size));
+    if (size===2) {
+      const evidence=await requestJson<{id:number}>(req,"/evidence","POST",{teamId:team.id,title:"兼務評価",notes:"テスト根拠"});
+      const target={sessionId:session.session_id,teamId:team.id};
+      const draft=await requestJson<{revision:number;items:{code:string;category:string}[]}>(req,
+        `/assessments/teams/${team.id}?sessionId=${target.sessionId}`);
+      const marks=draft.items.flatMap(item=>{
+        const subjects=item.category==="TEAM"?[0]:item.category==="INDIVIDUAL"?ids:
+          assignments.filter(member=>member.roles.includes(item.category)).map(member=>member.studentId);
+        return subjects.map(studentKey=>({studentKey,itemCode:item.code,grade:item.category==="DL"?"A":"S",
+          evidenceId:evidence.id,comment:"兼務の評価"}));
+      });
+      await requestJson(req,"/assessments/draft","PUT",{...target,revision:draft.revision,marks});
+      const result=await requestJson<{finalized:boolean;result:{summary:{maximum:number;average:number;rank:string};
+        individuals:{studentId:number;rolePoints:number;total:number}[]}}>(req,"/assessments/finalize","POST",{...target,revision:draft.revision+1});
+      expect(result.finalized).toBe(true);
+      expect(result.result.summary).toMatchObject({maximum:200,average:98.67,rank:"S"});
+      const concurrent=result.result.individuals.find(person=>person.studentId===ids[0])!;
+      expect(concurrent.rolePoints).toBeCloseTo(112/3,8);
+      expect(concurrent.total).toBeCloseTo(60+112/3,8);
+      const report=await req.get(`/api/v1/reports/download?classId=${school.id}&sessionId=${target.sessionId}&teamId=${team.id}&format=pdf`);
+      expect(report.status()).toBe(200);
+      const pdf=await report.body();
+      expect(pdf.subarray(0,5).toString()).toBe("%PDF-");
+      if (process.env.DAS_TEST_ARTIFACTS) {
+        const {writeFile}=await import("node:fs/promises");
+        await writeFile(join(process.env.DAS_TEST_ARTIFACTS,"concurrent-role-team.pdf"),pdf);
+      }
+    }
   }
   const leaders=await requestJson<{team_name:string}[]>(req,`/roles/PL/members?classId=${school.id}`);
   expect(leaders.map(row=>row.team_name)).toContain("4名チーム");
@@ -180,6 +277,7 @@ async function previewCsv(req:APIRequestContext,classId:number,contents:string,m
 }
 
 test("Excel再取込で学生ID・所属・役職・評価を維持し、CSVで部分更新する",async ({page})=>{
+  test.skip(!password,"一時環境の管理者パスワードが必要です");
   const req=page.request;
   await login(req,process.env.DAS_TEST_ADMIN_USER??"admin",password!);
   const className="名簿UPSERT "+Date.now();
@@ -197,7 +295,7 @@ test("Excel再取込で学生ID・所属・役職・評価を維持し、CSVで�
   const result=page.getByRole("region",{name:"インポート実行結果"});
   const registered=()=>requestJson<{id:number;studentNumber:string;name:string;githubLogin:string|null;yearLevel:number|null;githubUserId:number|null;commitEmail:string|null;responsibility:string|null}[]>(
     req,`/students?classId=${school.id}`);
-  await file.setInputFiles(decodeURIComponent(new URL("./fixtures/roster-initial.xlsx",import.meta.url).pathname));
+  await file.setInputFiles(join(__dirname,"fixtures/roster-initial.xlsx"));
   await page.getByRole("button",{name:"Excelを読み込む"}).click();
   await expect(preview.getByText("1件の登録プレビュー")).toBeVisible();
   await page.getByRole("button",{name:"一括登録・更新"}).click();
@@ -212,7 +310,7 @@ test("Excel再取込で学生ID・所属・役職・評価を維持し、CSVで�
   const draft=await requestJson<{revision:number}>(req,assessmentPath);
   const evaluated=await requestJson<{marks:unknown[]}>(req,"/assessments/draft","PUT",{teamId:team.id,sessionId:session.session_id,revision:draft.revision,
     marks:[{studentKey:student.id,itemCode:"TL-01",grade:"A",evidenceId:evidence.id,comment:"検証した"}]});
-  const updateFile=decodeURIComponent(new URL("./fixtures/roster-update.xlsx",import.meta.url).pathname);
+  const updateFile=join(__dirname,"fixtures/roster-update.xlsx");
   await file.setInputFiles(updateFile);
   await page.getByRole("button",{name:"Excelを読み込む"}).click();
   await expect(preview.getByRole("cell",{name:"example-001",exact:true})).toBeVisible();

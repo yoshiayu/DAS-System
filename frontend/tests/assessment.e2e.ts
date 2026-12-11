@@ -47,9 +47,9 @@ test("ブラウザーで登録、採点、Excel取込、再確定、最終PDF出
 
   await page.getByRole("button",{name:"提出物・評価根拠",exact:true}).click();
   await page.getByRole("combobox",{name:"チーム",exact:true}).selectOption(String(team.id));
-  await page.getByLabel("根拠名").fill("審査会確認記録");
+  await page.getByLabel("評価証拠名").fill("審査会確認記録");
   await page.getByLabel("確認内容").fill("合成の試験データで動作を確認しました。");
-  await page.getByRole("button",{name:"根拠を登録"}).click();
+  await page.getByRole("button",{name:"評価証拠を登録"}).click();
   await expect(page.getByText("審査会確認記録",{exact:true})).toBeVisible();
   const [evidence]=await (await request.get(`/api/v1/evidence?teamId=${team.id}`)).json() as {id:number}[];
   const checks=await (await request.get(`/api/v1/deliverable-checks?teamId=${team.id}&rubricId=${school.rubric_id}`)).json();
@@ -58,6 +58,8 @@ test("ブラウザーで登録、採点、Excel取込、再確定、最終PDF出
   await page.getByRole("button",{name:"評価入力",exact:true}).click();
   await expect(page.getByText("評価入力は最終審査で有効になります")).toBeVisible();
   await mutation(request,"/assessments/finalize",{sessionId:school.session_id,teamId:team.id,revision:0},"POST",409);
+  const templateUrl=`/api/v1/assessments/import/template?sessionId=${school.session_id}&teamId=${team.id}`;
+  expect((await request.get(templateUrl)).status()).toBe(409);
 
   await page.getByRole("button",{name:"設定・監査ログ",exact:true}).click();
   await page.getByLabel(className+"の最終審査を開始する").check();
@@ -65,6 +67,14 @@ test("ブラウザーで登録、採点、Excel取込、再確定、最終PDF出
   await expect(page.getByRole("status")).toHaveText("最終審査を開始しました。");
 
   await page.getByRole("button",{name:"評価入力",exact:true}).click();
+  const [template]=await Promise.all([page.waitForEvent("download"),
+    page.getByRole("link",{name:"評価入力用Excelテンプレートをダウンロード"}).click()]);
+  expect(template.suggestedFilename()).toBe(`das-assessment-template-team-${team.id}.xlsx`);
+  const {readFile}=await import("node:fs/promises");
+  await page.getByLabel("評価のExcelファイル").setInputFiles({name:template.suggestedFilename(),
+    mimeType:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",buffer:await readFile((await template.path())!)});
+  await page.getByRole("button",{name:"読み込んで入力欄に反映"}).click();
+  await expect(page.getByRole("region",{name:"Excelの読み込み結果"})).toContainText("テンプレートの未記入行 46 件");
   await page.getByRole("combobox",{name:"メンバー",exact:true}).selectOption(String(student.id));
   await page.getByRole("combobox",{name:"役職",exact:true}).selectOption("TL");
   await expect(page.getByRole("heading",{name:"TLの入力"})).toBeVisible();
@@ -72,7 +82,7 @@ test("ブラウザーで登録、採点、Excel取込、再確定、最終PDF出
   await expect(page.getByRole("combobox",{name:"メンバー",exact:true})).toBeDisabled();
   await page.getByRole("combobox",{name:"チーム",exact:true}).selectOption(String(team.id));
   await page.getByLabel("要件定義の評価",{exact:true}).selectOption("NOT_DONE");
-  await page.getByLabel("要件定義の根拠",{exact:true}).selectOption(String(evidence.id));
+  await page.getByLabel("要件定義の評価証拠",{exact:true}).selectOption(String(evidence.id));
   await page.getByLabel("要件定義の判断理由",{exact:true}).fill("未実施の記録を確認。");
   await page.getByRole("button",{name:"下書きを保存"}).click();
   await expect(page.getByRole("status")).toHaveText("評価の下書きを保存しました。");
@@ -243,6 +253,6 @@ test("ブラウザーで登録、採点、Excel取込、再確定、最終PDF出
   });
   await page.getByRole("button",{name:"Excelを読み込む",exact:true}).click();
   await expect(page.getByText("1件の登録プレビュー")).toBeVisible();
-  await page.getByRole("button",{name:"一括登録",exact:true}).click();
+  await page.getByRole("button",{name:"一括登録・更新",exact:true}).click();
   await expect(page.getByRole("cell",{name:"検証 太郎",exact:true})).toBeVisible();
 });

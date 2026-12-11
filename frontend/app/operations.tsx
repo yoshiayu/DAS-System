@@ -3,6 +3,7 @@ import { useState } from "react";
 import { CodeXml, Download, GitBranch, Link2, RefreshCw, Save, Upload } from "lucide-react";
 import { api, checkStatus, date, deliverableTypes, num, query, write, type ActivityResult, type Check,
   type Deliverable, type Evidence, type Job, type Repository, type SchoolClass, type SourceResult, type TechnologyEvidence, type SourceInventory, type Team } from "./api";
+import { YeasCriterionDetails, type YeasCatalog } from "./standards";
 import type { Runner } from "./directory";
 import { Badge, Chart, Empty, ErrorNote, External, Field, Form, Panel, useData } from "./ui";
 
@@ -12,6 +13,8 @@ export function Documents({ team,school,canWrite,run,pending }: Controls & { tea
   const evidence=useData<Evidence[]>(query("/evidence",{teamId:team.id}));
   const files=useData<Deliverable[]>(query("/deliverables",{teamId:team.id}));
   const checks=useData<Check[]>(school.rubric_id ? query("/deliverable-checks",{teamId:team.id,rubricId:school.rubric_id}) : null,60_000);
+  const yeas=useData<YeasCatalog>(school.rubric_id?query("/yeas/catalog",{classId:school.id}):null);
+  const [edits,setEdits]=useState<Record<string,{status:string;note:string}>>({});
   const [category,setCategory]=useState("REQUIREMENTS");
   const [reviewId,setReviewId]=useState<number|null>(null);
   const review=useData<{document:{status:string;text:string;truncated:boolean};matches:{code:string;name:string}[]}>(
@@ -19,17 +22,24 @@ export function Documents({ team,school,canWrite,run,pending }: Controls & { tea
   const reviewStatus:Record<string,string>={NO_ATTACHMENT:"添付ファイルがありません",UNSUPPORTED:"文字抽出の対象外の形式です",
     NO_TEXT:"テキストを抽出できませんでした",UNREADABLE:"文書を読み取れませんでした",RESTRICTED:"文書側で文字抽出が制限されています",
     TOO_LARGE:"5 MBを超える文書は文字抽出の対象外です"};
-  return <><ErrorNote error={evidence.error ?? files.error ?? checks.error ?? review.error}/>
+  function editCheck(check:Check,change:Partial<{status:string;note:string}>) {
+    setEdits(previous=>({...previous,[check.code]:{...(previous[check.code]??{status:check.status,note:check.note}),...change}}));
+  }
+  function clearChecks(codes:string[]) {
+    setEdits(previous=>Object.fromEntries(Object.entries(previous).filter(([code])=>!codes.includes(code))));
+  }
+  return <><ErrorNote error={evidence.error ?? files.error ?? checks.error ?? review.error ?? yeas.error}/>
     <div className="two-columns"><Panel title="提出物一覧" detail={team.name}>
       {files.data?.length ? files.data.map(file => <div className="list-item" key={file.id}><div><strong>{file.title}</strong>
-        <p>{deliverableTypes[file.category]} · {date(file.submitted_at)}</p>
+        <p>{deliverableTypes[file.category]} · {file.submitted_at ? new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}).format(new Date(file.submitted_at)).replaceAll("-","/") : "提出日時未記録"}</p>
         <div className="actions"><External url={file.source_url}>{file.source_url ? "参照リンク" : ""}</External>
           {file.file_name && <a className="link" href={`/api/v1/deliverables/${file.id}/download`}><Download size={14}/>{file.file_name}</a>}
           {file.file_name && school.rubric_id && <button className="button secondary small" onClick={()=>setReviewId(file.id)}>文書内容を確認</button>}</div></div></div>) :
         <Empty title="提出物がありません"/>}
-    </Panel><Panel title="評価根拠" detail="評価項目の判断に使う資料と確認内容">
+    </Panel><Panel title="評価証拠" detail="提出物は登録すると評価証拠の選択肢に表示されます。">
       {evidence.data?.length ? evidence.data.map(record => <div className="list-item" key={record.id}><div><strong>{record.title}</strong><p>{record.notes}</p>
-        {record.source_url && <External url={record.source_url}>参照リンク</External>}</div><Badge>ID {record.id}</Badge></div>) : <Empty title="評価根拠がありません"/>}
+        {record.source_url && <External url={record.source_url}>参照リンク</External>}
+        {record.deliverable_id && record.file_name && <a className="link" href={`/api/v1/deliverables/${record.deliverable_id}/download`}>{record.file_name}</a>}</div><Badge>ID {record.id}</Badge></div>) : <Empty title="評価証拠がありません"/>}
     </Panel></div>
     {reviewId && <Panel title="添付文書の確認" detail={files.data?.find(file=>file.id===reviewId)?.title} action={<button className="button secondary small" onClick={()=>setReviewId(null)}>閉じる</button>}>
       {review.isPending && <p className="note">文字を抽出しています。</p>}
@@ -53,19 +63,35 @@ export function Documents({ team,school,canWrite,run,pending }: Controls & { tea
         <Field label="提出日時（JST）"><input name="submittedAt" type="datetime-local"/></Field>
         <Field label="添付ファイル（10 MBまで）"><input name="file" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.md,.txt,.png,.jpg,.jpeg,.webp"/></Field>
         <div className="actions"><button className="button primary" disabled={pending}><Upload size={16}/>登録・更新</button></div>
-      </Form></Panel><Panel title="評価根拠を登録"><Form submit={values=>run(()=>write("/evidence",{teamId:team.id,title:values.get("title"),sourceUrl:values.get("url"),notes:values.get("notes")}))}>
-        <Field label="根拠名"><input name="title" required maxLength={200}/></Field><Field label="参照URL"><input name="url" type="url" maxLength={2000} placeholder="https://"/></Field>
+      </Form></Panel><Panel title="評価証拠を登録"><Form submit={values=>run(()=>write("/evidence",{teamId:team.id,title:values.get("title"),sourceUrl:values.get("url"),notes:values.get("notes")}))}>
+        <Field label="評価証拠名"><input name="title" required maxLength={200}/></Field><Field label="参照URL"><input name="url" type="url" maxLength={2000} placeholder="https://"/></Field>
         <div className="full"><Field label="確認内容"><textarea name="notes" required maxLength={10000}/></Field></div>
-        <div className="actions full"><button className="button primary" disabled={pending}><Save size={16}/>根拠を登録</button></div>
+        <div className="actions full"><button className="button primary" disabled={pending}><Save size={16}/>評価証拠を登録</button></div>
       </Form></Panel></div>}
-    <Panel title="提出物チェックリスト" detail={checks.data ? `${checks.data.filter(item=>item.status==="VERIFIED").length} / ${checks.data.length} 項目確認済み` : undefined}>
+    {yeas.data?.version && <Panel title="YAY標準評価基準" detail={`${yeas.data.version}${yeas.data.published?"":"（暫定版）"}`}>
+      <p className="note">提出物の判定条件は下の各項目から展開できます。採点する項目の判定条件は評価入力に表示されます。</p>
+    </Panel>}
+    <Panel title="提出物チェックリスト" detail={checks.data ? `${checks.data.filter(item=>item.status==="VERIFIED").length} / ${checks.data.length} 項目確認済み` : undefined}
+      action={canWrite && <button className="button primary" disabled={pending || !Object.keys(edits).length}
+        onClick={()=>void run(async()=>{
+          const rows=Object.entries(edits).map(([code,value])=>({code,...value}));
+          await write("/deliverable-checks/batch",{teamId:team.id,rubricId:school.rubric_id,checks:rows},"PUT");
+          clearChecks(rows.map(row=>row.code));
+        },"提出物のチェックを一括保存しました。")}><Save size={15}/>一括保存{Object.keys(edits).length>0 && `（${Object.keys(edits).length}件）`}</button>}>
       <div className="tabs">{Object.entries(deliverableTypes).map(([key,value]) => <button aria-pressed={key===category} key={key} onClick={()=>setCategory(key)}>{value}</button>)}</div>
       {!checks.data ? <Empty title="チェック項目を表示できません"/> : <div className="table-wrap"><table><thead><tr><th>チェック項目</th><th>提出期限（JST）</th><th>確認状態</th></tr></thead><tbody>
-      {checks.data.filter(check=>check.category===category).map(check=><tr key={check.code}><td><strong>{check.name}</strong><small>{check.description}</small></td>
-        <td>{check.due_date}{check.overdue && <small><Badge tone="amber">期限超過</Badge></small>}</td><td>{canWrite ? <Form key={check.code+check.status+check.note}
-          submit={values=>run(()=>write(`/deliverable-checks/${check.code}`,{teamId:team.id,rubricId:school.rubric_id,status:values.get("status"),note:values.get("note")},"PUT"))}>
-          <select name="status" aria-label={check.name+"の確認状態"} defaultValue={check.status}>{Object.entries(checkStatus).map(([key,value])=><option key={key} value={key}>{value}</option>)}</select>
-          <input name="note" aria-label={check.name+"のメモ"} placeholder="確認メモ" defaultValue={check.note} maxLength={4000}/><div><button className="button secondary small" disabled={pending}>保存</button></div>
+      {checks.data.filter(check=>check.category===category).map(check=><tr key={check.code}><td><strong>{check.name}</strong><small>{check.description}</small>
+        {yeas.data?.criteria[check.code] && <YeasCriterionDetails criterion={yeas.data.criteria[check.code]}/>}</td>
+        <td>{check.due_label}{check.overdue && <small><Badge tone="amber">期限超過</Badge></small>}</td><td>{canWrite ? <Form
+          submit={()=>run(async()=>{
+            const value=edits[check.code]??check;
+            await write(`/deliverable-checks/${check.code}`,{teamId:team.id,rubricId:school.rubric_id,status:value.status,note:value.note},"PUT");
+            clearChecks([check.code]);
+          })}>
+          <select aria-label={check.name+"の確認状態"} value={edits[check.code]?.status??check.status} disabled={pending}
+            onChange={event=>editCheck(check,{status:event.target.value})}>{Object.entries(checkStatus).map(([key,value])=><option key={key} value={key}>{value}</option>)}</select>
+          <input aria-label={check.name+"のメモ"} placeholder="確認メモ" value={edits[check.code]?.note??check.note} disabled={pending}
+            onChange={event=>editCheck(check,{note:event.target.value})} maxLength={4000}/><div><button className="button secondary small" disabled={pending}>保存</button></div>
         </Form> : <><Badge>{checkStatus[check.status]}</Badge><small>{check.note}</small></>}</td></tr>)}
       </tbody></table></div>}
     </Panel>

@@ -3,11 +3,12 @@ import { useRef, useState } from "react";
 import { Check, FileDown, LockKeyhole, Save, Upload } from "lucide-react";
 import { api, categories, gradeLabels, num, query, write, type Assessment, type Evidence, type MemberOption, type SchoolClass, type Team } from "./api";
 import type { Runner } from "./directory";
+import { YeasCriterionDetails, type YeasCatalog } from "./standards";
 import { AiPanel } from "./ai-panel";
 import { Badge, Chart, Empty, ErrorNote, Field, Form, Panel, Radar, ReportLinks, ResultTable, useData } from "./ui";
 
 type DraftMark = { studentKey:number; itemCode:string; grade:string|null; evidenceId:number|null; comment:string; substituteActivity:string|null };
-type ImportPreview = { marks:{change:DraftMark;points:number|null;location:string}[]; issues:{location:string;message:string}[]; skipped:number };
+type ImportPreview = { marks:{change:DraftMark;points:number|null;location:string}[]; issues:{location:string;message:string}[]; skipped:number; blank:number };
 const editKey = (studentKey:number,itemCode:string) => `${studentKey}:${itemCode}`;
 
 export function Evaluation({ school, team, member, role, canWrite, run, pending }: {
@@ -23,6 +24,7 @@ export function Evaluation({ school, team, member, role, canWrite, run, pending 
   const [edits,setEdits]=useState<Record<string,DraftMark>>({});
   const [excel,setExcel]=useState<ImportPreview|null>(null);
   const view = assessment.data;
+  const yeas=useData<YeasCatalog>(view?.yeasVersion?query("/yeas/catalog",{classId:school.id,version:view.yeasVersion}):null);
   if (!view) return <Panel><ErrorNote error={assessment.error}/><Empty title={assessment.isPending?"評価を読み込み中…":"評価を読み込めませんでした"}/></Panel>;
   if (view.phase!=="FINAL") return <Panel title="開発期間"><Empty title="評価入力は最終審査で有効になります">提出物・評価根拠のページから根拠を登録できます。</Empty></Panel>;
   const allowed = !member ? ["TEAM"] : ["INDIVIDUAL",...(member.roles ? member.roles.split(",") : [])];
@@ -92,8 +94,11 @@ export function Evaluation({ school, team, member, role, canWrite, run, pending 
           view.result.individuals.reduce((sum,row) => sum+(row[key] ?? 0),0)/view.result.individuals.length : null)}/>
     </Panel></div>
     {editable && <Panel title="Excelから評価を読み込む"
-      detail="「評価項目ID」または「評価項目」と、「評価」列を含む .xlsx を選択してください。照合した内容が、学生・役職ごとの入力欄に入ります。">
+      detail="このチームのテンプレートに評価を入力して読み込むと、学生・役職ごとの入力欄に反映されます。">
       <div className="stack">
+        <div className="actions"><a className="button secondary" href={"/api/v1"+query("/assessments/import/template",{
+          sessionId:view.sessionId,teamId:team.id,
+        })}><FileDown size={16}/>評価入力用Excelテンプレートをダウンロード</a></div>
         <Form submit={values=>run(async ()=>{
           values.set("sessionId",String(view.sessionId));
           values.set("teamId",String(team.id));
@@ -117,19 +122,20 @@ export function Evaluation({ school, team, member, role, canWrite, run, pending 
           <Field label="評価のExcelファイル"><input type="file" name="file" accept=".xlsx" required/></Field>
           <div className="actions"><button className="button secondary" disabled={pending}><Upload size={16}/>読み込んで入力欄に反映</button></div>
         </Form>
-        <p className="note">学籍番号、役職、根拠IDまたは根拠名、判断理由、置き換え活動の列も読み込めます。既存の評価に反映するには下書きを保存してください。</p>
+        <p className="note">学籍番号、役職、評価証拠IDまたは評価証拠名、判断理由、置き換え活動の列も読み込めます。既存の評価に反映するには下書きを保存してください。</p>
         {excel && <div className="note" role="region" aria-label="Excelの読み込み結果">
           <strong>{excel.marks.length}項目を入力欄に反映しました。</strong>
           {excel.skipped>0 && <p>ほかのチームの行 {excel.skipped} 件を読み飛ばしました。</p>}
+          {excel.blank>0 && <p>テンプレートの未記入行 {excel.blank} 件を読み飛ばしました。</p>}
           {excel.issues.length>0 && <details open><summary>確認が必要な行 {excel.issues.length} 件</summary><ul>
             {excel.issues.map(issue=><li key={issue.location}>{issue.location} · {issue.message}</li>)}
           </ul></details>}
         </div>}
       </div>
     </Panel>}
-    <Panel title={categories[category]+"の入力"} detail="得点のプレビューと下書きの計算はSpring Bootで行います。">
+    <Panel title={categories[category]+"の入力"} detail={yeas.data?.version ? `YAY標準評価基準 · ${yeas.data.version}${yeas.data.published?"":"（暫定版）"}` : undefined}>
+      <ErrorNote error={yeas.error}/>
       {!role && <div className="tabs">{allowed.map(value => <button key={value} aria-pressed={value===category} onClick={() => {setSection(value);}}>{categories[value]}</button>)}</div>}
-      {editable && !evidence.data?.length && <p className="note">採点を始める前に「提出物・評価根拠」でチームの評価根拠を登録してください。</p>}
       <Form className="stack" submit={()=>run(async ()=>{
         const changes=Object.values(edits).filter(change=>{
           const previous=view.marks.find(mark=>mark.studentKey===change.studentKey && mark.itemCode===change.itemCode);
@@ -141,29 +147,29 @@ export function Evaluation({ school, team, member, role, canWrite, run, pending 
           setPreviews({});
           return;
         }
-        const incomplete=changes.find(change=>change.grade && (!change.evidenceId || !change.comment.trim()));
+        const incomplete=changes.find(change=>change.grade && !change.comment.trim());
         if (incomplete) {
           const item=view.items.find(entry=>entry.code===incomplete.itemCode);
           const target=view.members.find(entry=>entry.id===incomplete.studentKey);
-          throw new Error(`${target?.name ?? team.name}の「${item?.name ?? incomplete.itemCode}」に評価根拠と判断理由を入力してください。`);
+          throw new Error(`${target?.name ?? team.name}の「${item?.name ?? incomplete.itemCode}」に判断理由を入力してください。`);
         }
         await write("/assessments/draft",{...transition,marks:changes},"PUT");
         setEdits({});
         setPreviews({});
         setExcel(null);
       },"評価の下書きを保存しました。")}>
-      <div className="table-wrap"><table><thead><tr><th>評価項目</th><th>配点</th><th>講師評価</th><th>得点</th><th>根拠</th><th>判断理由</th></tr></thead><tbody>
+      <div className="table-wrap"><table><thead><tr><th>評価項目</th><th>配点</th><th>講師評価</th><th>得点</th><th>評価証拠（任意）</th><th>判断理由</th></tr></thead><tbody>
         {items.map(item => {
           const mark=marks.find(value => value.itemCode===item.code);
           const value=formValue(item.code);
-          return <tr className="score-row" key={item.code}><td><strong>{item.name}</strong><small>{item.description} · PDF p.{item.sourcePage}</small></td><td>{item.points}</td>
+          return <tr className="score-row" key={item.code}><td><strong>{item.name}</strong><small>{item.description} · PDF p.{item.sourcePage}</small>{yeas.data?.criteria[item.code] && <YeasCriterionDetails criterion={yeas.data.criteria[item.code]} assessment/>}</td><td>{item.points}</td>
             <td>{editable ? <select aria-label={item.name+"の評価"} value={value.grade ?? ""} onChange={event=>{
               const grade=event.target.value;
               update(item.code,{grade:grade||null});
               void preview(item.code,grade);
             }}><option value="">未評価</option>
               {Object.entries(gradeLabels).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select> : gradeLabels[mark?.grade ?? ""] || "未評価"}</td>
-            <td>{num(rowPoints(item.code))}</td><td>{editable ? <select aria-label={item.name+"の根拠"} value={value.evidenceId ?? ""} onChange={event=>update(item.code,{evidenceId:Number(event.target.value)||null})}><option value="">選択</option>
+            <td>{num(rowPoints(item.code))}</td><td>{editable ? <select aria-label={item.name+"の評価証拠"} value={value.evidenceId ?? ""} onChange={event=>update(item.code,{evidenceId:Number(event.target.value)||null})}><option value="">未選択</option>
               {evidence.data?.map(value => <option key={value.id} value={value.id}>{value.title}</option>)}</select> : evidence.data?.find(value => value.id===mark?.evidenceId)?.title ?? "—"}</td>
             <td>{editable ? <div className="stack"><textarea aria-label={item.name+"の判断理由"} maxLength={4000} value={value.comment} onChange={event=>update(item.code,{comment:event.target.value})}/>
               {team.format===1 && member && <input aria-label={item.name+"の置き換え活動"} maxLength={2000} placeholder="置き換え活動（該当時）" value={value.substituteActivity??""}

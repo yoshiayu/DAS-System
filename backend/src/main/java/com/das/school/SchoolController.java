@@ -63,8 +63,9 @@ class SchoolController {
         long id = db.sql("insert into classes(academic_year,semester,name) values (?,?,?) returning id")
             .params(input.academicYear(), input.semester(), input.name().strip()).query(Long.class).single();
         db.sql("""
-            insert into evaluation_sessions(class_id,rubric_id)
-            select ?, id from rubric_versions where active and academic_year=? and semester=? order by id desc limit 1
+            insert into evaluation_sessions(class_id,rubric_id,yeas_version)
+            select ?, r.id,(select v.id from yeas_versions v where v.rubric_id=r.id order by published desc,id desc limit 1)
+            from rubric_versions r where active and academic_year=? and semester=? order by r.id desc limit 1
             """).params(id, input.academicYear(), input.semester()).update();
         access.audit(id, "CLASS_CREATED", Long.toString(id));
         return Map.of("id", id);
@@ -135,9 +136,9 @@ class SchoolController {
         var view=assessments.view((long)membership.get("session_id"),teamId);
         var individual=view.result().individuals().stream().filter(row->row.studentId()==id).findFirst().orElse(null);
         var evidenceIds=view.marks().stream().filter(mark->mark.studentKey()==0 || mark.studentKey()==id)
-            .map(AssessmentService.Mark::evidenceId).distinct().toList();
+            .map(AssessmentService.Mark::evidenceId).filter(Objects::nonNull).distinct().toList();
         var evidence=evidenceIds.isEmpty()?List.<Map<String,Object>>of():db.sql("""
-            select id,title,source_url from evidence where team_id=:team and id in (:ids) order by id
+            select id,title,source_url from assessment_evidence_catalog where team_id=:team and id in (:ids) order by id
             """).param("team",teamId).param("ids",evidenceIds).query().listOfRows();
         var activity=new ArrayList<tools.jackson.databind.JsonNode>();
         db.sql("""

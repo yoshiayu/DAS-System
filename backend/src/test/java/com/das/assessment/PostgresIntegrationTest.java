@@ -89,4 +89,39 @@ class PostgresIntegrationTest {
                 "update rubric_items set rubric_id='missing' where code='TEAM-01'")).getSQLState());
         }
     }
+
+    @Test
+    void teamSizeAllowsOneThroughFiveOnly() throws SQLException {
+        try (var stmt=connection.createStatement()) {
+            stmt.execute("insert into classes(academic_year,semester,name) values (2026,'後期','人数確認')");
+            assertEquals(5,stmt.executeUpdate("""
+                insert into teams(class_id,name,project_name,format)
+                select classes.id,'team-'||size,'検証',size from classes cross join generate_series(1,5) size where name='人数確認'
+                """));
+            for (int invalid:List.of(0,6)) {
+                assertEquals("23514",assertThrows(SQLException.class,()->stmt.executeUpdate("""
+                    insert into teams(class_id,name,project_name,format)
+                    select id,'範囲外','検証',%d from classes where name='人数確認'
+                    """.formatted(invalid))).getSQLState());
+            }
+        }
+    }
+
+    @Test
+    void yeasDraftCoversEachOfficialItemAndRejectsPrematurePublication() throws SQLException {
+        try (var stmt=connection.createStatement()) {
+            try (var rows=stmt.executeQuery("""
+                select count(assessment_code),count(checklist_code),count(*) filter(where exists(
+                  select 1 from yeas_criterion_sources s where s.version_id=c.version_id and s.criterion_code=c.code))
+                from yeas_criteria c where version_id='YEAS-v1.0-draft.1'
+                """)) {
+                assertTrue(rows.next());
+                assertEquals(46,rows.getInt(1));
+                assertEquals(61,rows.getInt(2));
+                assertEquals(107,rows.getInt(3));
+            }
+            assertEquals("23514",assertThrows(SQLException.class,()->stmt.executeUpdate(
+                "update yeas_versions set published=true where id='YEAS-v1.0-draft.1'")).getSQLState());
+        }
+    }
 }
