@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/reac
 import { Activity, ArrowDownToLine, ArrowRight, BookOpen, ChartNoAxesCombined, CheckCheck, ChevronsUpDown, ClipboardList,
   FileCheck2, GitBranch, GraduationCap, LayoutDashboard, LogOut, Menu, ShieldCheck, SlidersHorizontal, Users, Workflow } from "lucide-react";
 import { api, ApiError, query, type Person, type SchoolClass, type Team, type MemberOption, type Role, type Assessment, num } from "./api";
-import { Badge, Chart, Empty, ErrorNote, Field, Panel, Radar, useData } from "./ui";
+import { Badge, Chart, chartBlue, Empty, ErrorNote, Field, Panel, Radar, useData } from "./ui";
 import { Students, Teams, Settings, Rubrics } from "./directory";
 import { Evaluation, Comparison } from "./evaluation";
 import { Documents, Analysis, AnalysisComparison } from "./operations";
@@ -65,12 +65,12 @@ function Dashboard({ school, teams, navigate }: { school: SchoolClass | null; te
   const scores = comparison.data?.filter(row => row.finalized && row.result.summary) ?? [];
   const people = scores.flatMap(row => row.result.individuals);
   const stats = [
-    { label: "登録学生", value: overview.data?.students, icon: GraduationCap, color: "mint", detail: "クラス内の有効な学生" },
+    { label: "登録学生", value: overview.data?.students, icon: GraduationCap, color: "sky", detail: "クラス内の有効な学生" },
     { label: "開発チーム", value: overview.data?.teams, icon: Users, color: "blue", detail: "個人開発を含むチーム数" },
     { label: "評価確定", value: overview.data?.finalized, icon: CheckCheck, color: "amber", detail: "確定済みのチーム数" },
     { label: "提出物", value: overview.data?.deliverables, icon: FileCheck2, color: "purple", detail: "登録済みの成果物" },
   ];
-  return <><section className="overview-banner"><div><Badge tone={school.phase === "FINAL" ? "green" : "amber"}>{school.phase === "FINAL" ? "最終審査" : "開発期間"}</Badge>
+  return <><section className="overview-banner"><div><Badge tone={school.phase === "FINAL" ? "success" : "amber"}>{school.phase === "FINAL" ? "最終審査" : "開発期間"}</Badge>
     <h2>{school.name}の開発状況</h2><p>{school.academic_year}年度 {school.semester} · {school.phase === "FINAL" ? "評価入力と確定が可能です。" : "提出物と評価根拠を収集できます。"}</p></div>
     <button className="button secondary" onClick={() => navigate(school.phase === "FINAL" ? "evaluation" : "documents")}>{school.phase === "FINAL" ? "評価入力へ" : "提出物を確認"}<ArrowRight size={16}/></button></section>
     <ErrorNote error={overview.error ?? comparison.error}/>
@@ -78,7 +78,7 @@ function Dashboard({ school, teams, navigate }: { school: SchoolClass | null; te
     <div className="two-columns"><Panel title="チーム比較" detail="確定済み評価の1人あたり平均点">
       {scores.length ? <Chart label="チーム平均点" option={{
         grid: { left: 98,right: 24,top: 16,bottom: 36 }, xAxis: { type: "value",max: 100 }, yAxis: { type: "category",data: scores.map(row => row.teamName) },
-        tooltip: {}, series: [{ type: "bar",data: scores.map(row => row.result.summary?.average),itemStyle: { color: "#168a78",borderRadius: [0,5,5,0] } }],
+        tooltip: {}, series: [{ type: "bar",data: scores.map(row => row.result.summary?.average),itemStyle: { color: chartBlue,borderRadius: [0,5,5,0] } }],
       }}/> : <Empty title="確定済みの評価がありません">最終評価を確定すると、チームごとの平均点が表示されます。</Empty>}</Panel>
     <Panel title="クラス総合" detail="確定済みの学生の区分別平均">
       {people.length ? <Radar label="クラス総合" labels={["チーム全体","役職別","個人開発"]} maxima={[40,40,20]}
@@ -86,7 +86,7 @@ function Dashboard({ school, teams, navigate }: { school: SchoolClass | null; te
         : <Empty title="集計データがありません"/>}</Panel></div>
     <div className="two-columns">
       <Panel title="評価分布" detail="確定済みの学生数"><div className="metric-grid">
-        {["S","A","B","C","D"].map(rank => <div key={rank} className="list-item"><Badge tone="green">{rank}</Badge><strong>{people.length ? people.filter(person=>person.rank===rank).length : "—"}</strong></div>)}
+        {["S","A","B","C","D"].map(rank => <div key={rank} className="list-item"><Badge tone="success">{rank}</Badge><strong>{people.length ? people.filter(person=>person.rank===rank).length : "—"}</strong></div>)}
       </div></Panel>
       <Panel title="データ収集"><div className="stack">
         <div className="list-item"><span>GitHubリポジトリ</span><strong>{num(overview.data?.repositories)}</strong></div>
@@ -97,7 +97,7 @@ function Dashboard({ school, teams, navigate }: { school: SchoolClass | null; te
     <Panel title="チーム一覧" action={<button className="button secondary" onClick={() => navigate("teams")}>チーム管理<ArrowRight size={15}/></button>}>
       {!teams.length ? <Empty title="チームが登録されていません"/> : <div className="table-wrap"><table><thead><tr><th>チーム</th><th>アプリケーション</th><th>開発形式</th><th>評価状態</th></tr></thead><tbody>
       {teams.map(team => <tr key={team.id}><td><strong>{team.name}</strong></td><td>{team.project_name}</td><td>{team.format === 1 ? "個人開発" : `${team.format}名チーム`}</td>
-      <td><Badge tone={team.finalized_at ? "green" : "neutral"}>{team.finalized_at ? "確定済み" : "未確定"}</Badge></td></tr>)}</tbody></table></div>}
+      <td><Badge tone={team.finalized_at ? "success" : "neutral"}>{team.finalized_at ? "確定済み" : "未確定"}</Badge></td></tr>)}</tbody></table></div>}
     </Panel></>;
 }
 
@@ -174,7 +174,7 @@ function Workspace({ user,initialPage }: { user: Person;initialPage:Section }) {
       </select><ChevronsUpDown size={15}/></label></header>
       <main className="content">
       <div className="page-heading"><div><h1>{activeNav.name}</h1><p>{pageDescriptions[page]}</p></div>
-        {school && <Badge tone={school.phase === "FINAL" ? "green" : "amber"}>{school.phase === "FINAL" ? "最終審査" : school.phase === "DEVELOPMENT" ? "開発期間" : "評価基準未設定"}</Badge>}</div>
+        {school && <Badge tone={school.phase === "FINAL" ? "success" : "amber"}>{school.phase === "FINAL" ? "最終審査" : school.phase === "DEVELOPMENT" ? "開発期間" : "評価基準未設定"}</Badge>}</div>
       {pageUsesTeam && <div className="selectors"><Field label="チーム"><select aria-label="チーム" value={team?.id ?? ""} onChange={event => chooseTeam(Number(event.target.value))}>
         <option value="">{page === "reports" || page === "comparison" ? "クラス全体" : "チームを選択"}</option>{teams.data?.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
       </select></Field>{["evaluation","comparison","reports"].includes(page) && <Field label="メンバー"><select aria-label="メンバー" value={member?.id ?? ""} disabled={!team} onChange={event => { setStudentId(Number(event.target.value));setRole(""); }}>

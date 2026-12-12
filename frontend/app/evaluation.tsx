@@ -5,7 +5,7 @@ import { api, categories, gradeLabels, num, query, write, type Assessment, type 
 import type { Runner } from "./directory";
 import { YeasCriterionDetails, type YeasCatalog } from "./standards";
 import { AiPanel } from "./ai-panel";
-import { Badge, Chart, Empty, ErrorNote, Field, Form, Panel, Radar, ReportLinks, ResultTable, useData } from "./ui";
+import { Badge, Chart, chartBlue, Empty, ErrorNote, Field, Form, Panel, Radar, ReportLinks, ResultTable, useData } from "./ui";
 
 type DraftMark = { studentKey:number; itemCode:string; grade:string|null; evidenceId:number|null; comment:string; substituteActivity:string|null };
 type ImportPreview = { marks:{change:DraftMark;points:number|null;location:string}[]; issues:{location:string;message:string}[]; skipped:number; blank:number };
@@ -73,11 +73,11 @@ export function Evaluation({ school, team, member, role, canWrite, run, pending 
   }
 
   return <><ErrorNote error={evidence.error ?? previewError}/><div className="two-columns"><Panel title={member?.name ?? team.name} detail={team.project_name}
-      action={<Badge tone={view.finalized?"green":"amber"}>{view.finalized?"確定済み":"講師確認中"}</Badge>}>
+      action={<Badge tone={view.finalized?"success":"amber"}>{view.finalized?"確定済み":"講師確認中"}</Badge>}>
       <div className="stack"><p>評価入力 <strong>{view.result.gradedItems} / {view.result.requiredItems}</strong> 項目</p>
-        <progress aria-label="評価入力の進捗" className="w-full accent-teal-700" value={view.result.gradedItems} max={view.result.requiredItems || 1}/>
+        <progress aria-label="評価入力の進捗" className="w-full" value={view.result.gradedItems} max={view.result.requiredItems || 1}/>
         <p className="note">チーム合計 {num(view.result.summary?.total)} / {team.format*100} 点　チーム平均 {num(view.result.summary?.average)} / 100 点</p>
-        {person && <p>個人総合点 <strong>{num(person.total)} / 100</strong>　{person.rank && <Badge tone="green">{person.rank}</Badge>}</p>}
+        {person && <p>個人総合点 <strong>{num(person.total)} / 100</strong>　{person.rank && <Badge tone="success">{person.rank}</Badge>}</p>}
         {view.finalized && <div className="actions"><a className="button primary" href={finalPdf}><FileDown size={16}/>最終レポートPDF</a></div>}
         {editable && <div className="actions"><button className="button primary" disabled={pending || !finished || editCount>0}
           onClick={() => { if(window.confirm(`${team.name}の評価を確定しますか？`)) void run(() => write("/assessments/finalize",transition),"評価を確定しました。"); }}><LockKeyhole size={16}/>チーム評価を確定</button>
@@ -241,12 +241,12 @@ export function Comparison({ school,team,member,role,reportOnly }: { school:Scho
       <a className="link mt-3" href="/api/v1/reports/class-bundle">参照できる全クラスのPDFをZIPで出力</a></Panel>
       : <Panel title="確定済みのチーム比較" detail="各チームの総合点を所属学生数で割った平均点を比較します。">
       {!team && candidates.length>1 && teamPicker("比較するチーム")}
-      {views.length ? <Chart label="確定済みチーム平均点" option={{ color:["#148777"],grid:{left:45,right:25,top:25,bottom:40},
+      {views.length ? <Chart label="確定済みチーム平均点" option={{ color:[chartBlue],grid:{left:45,right:25,top:25,bottom:40},
         tooltip:{},xAxis:{type:"category",data:views.map(view=>view.teamName)},yAxis:{type:"value",max:100},
         series:[{type:"bar",data:views.map(view=>view.result.summary?.average),barMaxWidth:45,itemStyle:{borderRadius:[5,5,0,0]}}] }} /> :
         <Empty title="確定済みの評価がありません"/>}</Panel>}
     {!reportOnly && role && <Panel title={role+"担当者の比較"} detail="選択した役職の確定点を比較します。">
-      {profiles.length ? <Chart label={role+"担当者の確定点"} option={{color:["#148777"],grid:{left:52,right:24,top:30,bottom:74},
+      {profiles.length ? <Chart label={role+"担当者の確定点"} option={{color:[chartBlue],grid:{left:52,right:24,top:30,bottom:74},
         tooltip:{trigger:"axis"},xAxis:{type:"category",data:profiles.map(row=>row.student+" / "+row.team),axisLabel:{rotate:24}},
         yAxis:{type:"value",max:Math.max(...profiles.map(row=>row.maximum)),name:"役職点"},
         series:[{type:"bar",data:profiles.map(row=>row.points),barMaxWidth:40}]}}/>:<Empty title="該当する役職評価がありません"/>}

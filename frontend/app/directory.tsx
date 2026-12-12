@@ -30,7 +30,7 @@ export function Students({ school, classes, canWrite, run, pending }: Controls &
     const col = createColumnHelper<Student>();
     return [col.accessor("studentNumber",{ header: "学籍番号" }),col.accessor("name",{ header: "氏名",cell:info=><button className="link" onClick={()=>setSelectedStudent(info.row.original.id)}>{info.getValue()}</button> }),
       col.accessor("githubLogin",{ header: "GitHub",cell: info => info.getValue() || "—" }),
-      col.accessor("active",{ header: "状態",cell: info => <Badge tone={info.getValue()?"green":"neutral"}>{info.getValue()?"有効":"無効"}</Badge> }),
+      col.accessor("active",{ header: "状態",cell: info => <Badge tone={info.getValue()?"success":"neutral"}>{info.getValue()?"有効":"無効"}</Badge> }),
       col.display({ id: "actions",header: "操作",cell: info => canWrite && <button className="button secondary small" onClick={() => {setEdit(info.row.original);setTargetClass("");}}><Pencil size={13}/>編集</button> })];
   },[canWrite]);
   const data = useMemo(() => students.data ?? [],[students.data]);
@@ -56,7 +56,7 @@ export function Students({ school, classes, canWrite, run, pending }: Controls &
     {profile.isPending && <p className="note">学生情報を読み込んでいます。</p>}
     {profile.data && <div className="stack">
       {profile.data.student.responsibility && <p>担当機能 · {profile.data.student.responsibility}</p>}
-      {profile.data.result? <><Badge tone={profile.data.finalized?"green":"neutral"}>{profile.data.finalized?"確定済み":"下書き"}</Badge>
+      {profile.data.result? <><Badge tone={profile.data.finalized?"success":"neutral"}>{profile.data.finalized?"確定済み":"下書き"}</Badge>
         <ResultTable people={[profile.data.result]}/><Radar label="学生の総合評価" labels={["チーム全体","役職別","個人開発"]}
           values={[profile.data.result.teamPoints,profile.data.result.rolePoints,profile.data.result.individualPoints]} maxima={[40,40,20]}/></>
         :<p className="note">所属チームの評価情報はありません。</p>}
@@ -172,7 +172,7 @@ export function Settings({ school,classes,admin,canWrite,run,pending }: { school
       <Field label="学期"><select name="semester" defaultValue="後期"><option>前期</option><option>後期</option></select></Field>
       <Field label="クラス名"><input name="name" required maxLength={100}/></Field><button className="button primary" disabled={pending}>クラスを登録</button>
     </Form></Panel><Panel title="最終審査の開始" detail="最終提出物、完成アプリ、発表、開発履歴が確認できる段階で開始します。">
-      {school?.phase==="FINAL" ? <Badge tone="green">最終審査中</Badge> : school?.session_id ? <div className="stack">
+      {school?.phase==="FINAL" ? <Badge tone="success">最終審査中</Badge> : school?.session_id ? <div className="stack">
         <label className="actions"><input type="checkbox" checked={open} onChange={event => setOpen(event.target.checked)}/> {school.name}の最終審査を開始する</label>
         <button className="button primary" disabled={pending || !open} onClick={() => void run(async () => {
           await write(`/evaluation-sessions/${school.session_id}/phase`,{},"PUT");setOpen(false);

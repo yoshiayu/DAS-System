@@ -6,6 +6,8 @@ import { useQuery } from "@tanstack/react-query";
 import { api, type Individual, num } from "./api";
 import { Button } from "./components/ui/button";
 
+export const chartBlue = "#0963e9";
+
 export function useData<T>(path: string | null, refetchInterval?: number) {
   return useQuery({ queryKey: [path], queryFn: () => api<T>(path!), enabled: path != null, refetchInterval });
 }
@@ -26,7 +28,7 @@ export function Field({ label, children }: { label: string; children: ReactNode 
   return <label className="field"><span>{label}</span>{children}</label>;
 }
 
-export function Badge({ children, tone = "neutral" }: { children: ReactNode; tone?: "neutral" | "green" | "amber" }) {
+export function Badge({ children, tone = "neutral" }: { children: ReactNode; tone?: "neutral" | "success" | "amber" }) {
   return <span className={"badge "+tone}>{children}</span>;
 }
 
@@ -105,11 +107,11 @@ export function Chart({ option, label }: { option: EChartsOption; label: string 
 export function Radar({ labels, values, maxima, label }: { labels: string[]; values: (number | null)[]; maxima: number[]; label: string }) {
   if (!labels.length || values.some(value => value == null)) return <Empty title="表示できる評価がありません">対象項目の評価を入力すると表示されます。</Empty>;
   return <Chart label={label} option={{
-    color: ["#148777"],
+    color: [chartBlue],
     tooltip: { trigger: "item",renderMode:"richText",formatter:()=>[label,...labels.map((name,index)=>
       `${name}  ${num(values[index])} / ${maxima[index]}点（${num((values[index]??0)/maxima[index]*100)}%）`)].join("\n") },
     radar: { indicator: labels.map((name) => ({ name, max: 100 })), center: ["50%","51%"], radius: "58%",
-      axisName: { color: "#52635e", fontSize: 11 }, splitArea: { areaStyle: { color: ["#f2f8f5","#f9fbfa"] } } },
+      axisName: { color: "#455b78", fontSize: 11 }, splitArea: { areaStyle: { color: ["#eaf4ff","#f5f9ff"] } } },
     series: [{ type: "radar", data: [{ name: label, value: values.map((score,index)=>Math.round((score??0)/maxima[index]*10000)/100) }], areaStyle: { opacity: 0.21 }, lineStyle: { width: 2 } }],
   }}/>;
 }
@@ -117,7 +119,7 @@ export function Radar({ labels, values, maxima, label }: { labels: string[]; val
 export function ResultTable({ people, team }: { people: Individual[]; team?: string }) {
   return <div className="table-wrap"><table><thead><tr>{team && <th>チーム</th>}<th>学生</th><th>担当役職</th><th>チーム / 40</th><th>役職 / 40</th><th>個人 / 20</th><th>総合 / 100</th><th>評価</th></tr></thead>
     <tbody>{people.map(person => <tr key={person.studentId}>{team && <td>{team}</td>}<td><strong>{person.name}</strong><small>{person.number}</small></td><td>{person.roles.join(" · ")}</td><td>{num(person.teamPoints)}</td>
-      <td>{num(person.rolePoints)}</td><td>{num(person.individualPoints)}</td><td><strong>{num(person.total)}</strong></td><td>{person.rank ? <Badge tone="green">{person.rank}</Badge> : "—"}</td></tr>)}</tbody></table></div>;
+      <td>{num(person.rolePoints)}</td><td>{num(person.individualPoints)}</td><td><strong>{num(person.total)}</strong></td><td>{person.rank ? <Badge tone="success">{person.rank}</Badge> : "—"}</td></tr>)}</tbody></table></div>;
 }
 
 export function ReportLinks({ href }: { href: (format: string) => string }) {

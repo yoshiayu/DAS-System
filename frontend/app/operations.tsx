@@ -5,7 +5,7 @@ import { api, checkStatus, date, deliverableTypes, num, query, write, type Activ
   type Deliverable, type Evidence, type Job, type Repository, type SchoolClass, type SourceResult, type TechnologyEvidence, type SourceInventory, type Team } from "./api";
 import { YeasCriterionDetails, type YeasCatalog } from "./standards";
 import type { Runner } from "./directory";
-import { Badge, Chart, Empty, ErrorNote, External, Field, Form, Panel, useData } from "./ui";
+import { Badge, Chart, chartBlue, Empty, ErrorNote, External, Field, Form, Panel, useData } from "./ui";
 
 type Controls={ canWrite:boolean;run:Runner;pending:boolean };
 
@@ -135,7 +135,7 @@ export function Analysis({ team,canWrite,run,pending }: Controls & { team:Team }
       <Empty title="リポジトリが登録されていません"/>}</Panel>
     {repo && <div className="tabs">{[["history","実行履歴"],["activity","GitHub活動"],["source","ソース・言語・技術"]].map(([key,label])=><button key={key} aria-pressed={key===tab} onClick={()=>setTab(key)}>{label}</button>)}</div>}
     {repo && tab==="history" && <Panel title="実行履歴">{history.data?.length ? <div className="table-wrap"><table><thead><tr><th>ジョブ</th><th>種別</th><th>状態</th><th>完了日時</th><th>詳細</th></tr></thead>
-      <tbody>{history.data.map(job=><tr key={job.id}><td>#{job.id}</td><td>{job.kind==="GITHUB"?"GitHub同期":"コード分析"}</td><td><Badge tone={job.status==="SUCCEEDED"?"green":job.status==="FAILED"?"amber":"neutral"}>{jobStatus[job.status]}</Badge></td><td>{job.completed_at?date(job.completed_at):"—"}</td><td>{job.error??"—"}</td></tr>)}</tbody>
+      <tbody>{history.data.map(job=><tr key={job.id}><td>#{job.id}</td><td>{job.kind==="GITHUB"?"GitHub同期":"コード分析"}</td><td><Badge tone={job.status==="SUCCEEDED"?"success":job.status==="FAILED"?"amber":"neutral"}>{jobStatus[job.status]}</Badge></td><td>{job.completed_at?date(job.completed_at):"—"}</td><td>{job.error??"—"}</td></tr>)}</tbody>
     </table></div>:<Empty title="実行履歴がありません"/>}</Panel>}
     {repo && tab==="activity" && <ActivityView data={github.data?.result as ActivityResult|undefined} repoId={repo.id} canWrite={canWrite} run={run} pending={pending}/>}
     {repo && tab==="activity" && canWrite && <PullReviewLookup key={repo.id} repoId={repo.id}/>}
@@ -219,11 +219,11 @@ function SourceView({data}:{data?:SourceResult}) {
   const languages=Object.entries(data.languages);
   return <><div className="two-columns"><Panel title="言語別使用量" action={<select aria-label="言語グラフの集計単位" value={metric} onChange={event=>setMetric(event.target.value as typeof metric)}>
     {Object.entries(metricNames).map(([key,name])=><option key={key} value={key}>{name}</option>)}</select>} detail={data.partial?`一部取得 · 上限等による省略 ${data.skipped} ファイル`:`除外 ${data.excluded} ファイル`}>
-    {languages.length ? <Chart label={`言語別${metricNames[metric]}`} option={{color:["#148777","#4ea691","#a0cbb6","#6d8ca0","#89a163"],
+    {languages.length ? <Chart label={`言語別${metricNames[metric]}`} option={{color:[chartBlue,"#38a1db","#7e64d8","#496886","#b87917"],
       tooltip:{trigger:"item"},legend:{bottom:0},series:[{type:"pie",radius:["42%","67%"],center:["50%","44%"],
       data:languages.map(([name,value])=>({name,value:value[metric]}))}]}}/>:<Empty title="集計対象のコードがありません"/>}
     </Panel><Panel title="検出された技術" detail="依存関係ファイル内の記述を集計">
-      {Object.keys(data.technologies).length>0 && <Chart label="技術別の宣言ファイル数" option={{color:["#148777"],tooltip:{},
+      {Object.keys(data.technologies).length>0 && <Chart label="技術別の宣言ファイル数" option={{color:[chartBlue],tooltip:{},
         grid:{left:112,right:24,top:15,bottom:32},xAxis:{type:"value",minInterval:1},
         yAxis:{type:"category",data:Object.keys(data.technologies)},
         series:[{type:"bar",data:Object.values(data.technologies).map(files=>files.length),barMaxWidth:20}]}}/>}
@@ -306,8 +306,8 @@ export function AnalysisComparison({school}:{school:SchoolClass}) {
       xAxis:{type:"category",data:technologies,axisLabel:{rotate:35}},
       yAxis:{type:"category",data:rows.map(team=>team.name+(team.partial?"*":"")),inverse:true},
       visualMap:{type:"piecewise",orient:"horizontal",bottom:0,left:"center",pieces:[
-        {value:0,label:"未検出",color:"#e9efec"},{value:1,label:"依存登録",color:"#a5d4c5"},
-        {value:2,label:"参照・設定",color:"#469e88"},{value:3,label:"実装確認",color:"#12644f"},
+        {value:0,label:"未検出",color:"#edf2fa"},{value:1,label:"依存登録",color:"#b6d9ff"},
+        {value:2,label:"参照・設定",color:"#529fff"},{value:3,label:"実装確認",color:"#0645b5"},
       ]},
       series:[{type:"heatmap",data:rows.flatMap((team,y)=>technologies.map((name,x)=>[x,y,team.signals.get(name)??0]))}],
     }}/>:<Empty title="比較できる技術分析がありません"/>}
