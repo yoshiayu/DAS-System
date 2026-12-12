@@ -53,6 +53,21 @@ class EvidenceController {
         return Map.of("id",id);
     }
 
+    @DeleteMapping("/evidence/{id}")
+    @PreAuthorize(WRITE)
+    @Transactional
+    void deleteEvidence(@PathVariable long id) {
+        long teamId=db.sql("select team_id from evidence where id=?").param(id).query(Long.class).optional()
+            .orElseThrow(()->missing("評価証拠が見つかりません。"));
+        long classId=lockTeam(teamId);
+        boolean linked=db.sql("select deliverable_id is not null from evidence where id=?").param(id).query(Boolean.class).optional()
+            .orElseThrow(()->missing("評価証拠が見つかりません。"));
+        if (linked) throw conflict("提出物から登録された評価証拠です。提出物一覧から操作してください。");
+        requireUnusedEvidence(teamId,id);
+        db.sql("delete from evidence where id=?").param(id).update();
+        access.audit(classId,"EVIDENCE_DELETED",Long.toString(id));
+    }
+
     @GetMapping("/deliverables")
     List<Map<String,Object>> deliverables(@RequestParam long teamId) {
         access.requireTeam(teamId);
@@ -69,7 +84,7 @@ class EvidenceController {
             @RequestParam String title, @RequestParam(required=false) String sourceUrl,
             @RequestParam(required=false) OffsetDateTime submittedAt,
             @RequestParam(required=false) MultipartFile file) throws java.io.IOException {
-        long classId = access.requireTeam(teamId);
+        long classId = lockTeam(teamId);
         if (!CATEGORIES.contains(category) || title.isBlank() || title.length()>200) throw invalid("提出物区分または名称が不正です。");
         String url = validUrl(sourceUrl);
         byte[] bytes = file == null || file.isEmpty() ? null : file.getBytes();
@@ -87,6 +102,42 @@ class EvidenceController {
             """).params(teamId,title.strip(),id).update();
         access.audit(classId,"DELIVERABLE_SAVED",Long.toString(id));
         return Map.of("id",id);
+    }
+
+    @DeleteMapping("/deliverables/{id}")
+    @PreAuthorize(WRITE)
+    @Transactional
+    void deleteDeliverable(@PathVariable long id) {
+        long teamId=db.sql("select team_id from deliverables where id=?").param(id).query(Long.class).optional()
+            .orElseThrow(()->missing("提出物が見つかりません。"));
+        long classId=lockTeam(teamId);
+        db.sql("select id from deliverables where id=?").param(id).query(Long.class).optional()
+            .orElseThrow(()->missing("提出物が見つかりません。"));
+        var evidenceId=db.sql("select id from evidence where deliverable_id=?").param(id).query(Long.class).optional();
+        if (evidenceId.isPresent()) requireUnusedEvidence(teamId,evidenceId.get());
+        db.sql("delete from evidence where deliverable_id=?").param(id).update();
+        db.sql("delete from deliverables where id=?").param(id).update();
+        access.audit(classId,"DELIVERABLE_DELETED",Long.toString(id));
+    }
+
+    private long lockTeam(long teamId) {
+        long classId=access.requireTeam(teamId);
+        db.sql("select id from teams where id=? for update").param(teamId).query(Long.class).optional()
+            .orElseThrow(()->missing("チームが見つかりません。"));
+        return classId;
+    }
+
+    private void requireUnusedEvidence(long teamId,long id) {
+        if (db.sql("""
+            select exists(select 1 from assessment_items where team_id=:team and evidence_id=:id)
+                or exists(select 1 from ai_jobs where team_id=:team and evidence_ids @> jsonb_build_array(cast(:id as bigint)))
+                or exists(select 1 from ai_results where team_id=:team
+                    and result->'evidenceIds' @> jsonb_build_array(cast(:id as bigint)))
+                or exists(select 1 from audit_logs where action='ASSESSMENT_FINALIZED' and subject=:subject
+                    and detail->'marks' @> jsonb_build_array(jsonb_build_object('evidenceId',cast(:id as bigint))))
+            """).param("team",teamId).param("id",id).param("subject",Long.toString(teamId)).query(Boolean.class).single()) {
+            throw conflict("評価またはAI分析で使用した証拠は削除できません。下書きの評価だけで使用している場合は、証拠の選択を解除して保存してください。");
+        }
     }
 
     @GetMapping("/deliverables/{id}/download")

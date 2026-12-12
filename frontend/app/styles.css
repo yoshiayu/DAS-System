@@ -76,6 +76,9 @@ a{text-decoration:none;color:inherit}
 .student-list-controls{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px;min-width:0;max-width:100%}
 .student-list-controls>input{flex:1 1 12rem;min-width:0;width:auto}
 .student-transfer{margin-top:14px}
+.management-form{margin-top:16px}
+.account-class-picker{display:grid;gap:8px;border:1px solid var(--border);border-radius:8px;padding:10px 12px;min-width:0}
+.account-class-picker legend{font-size:12px;font-weight:700;padding:0 4px}
 .roster-counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(7rem,1fr));gap:8px}
 .roster-counts div{padding:8px;background:var(--soft-blue);border:1px solid var(--border);border-radius:8px}
 .roster-counts dt{color:var(--muted);font-size:12px}
@@ -100,6 +103,8 @@ tbody tr:hover{background:rgb(234 244 255 / .55)}
 .button.primary:not(:disabled):hover{background:var(--accent-hover)}
 .button.secondary{background:var(--surface);border-color:var(--field-border);color:var(--accent-hover)}
 .button.secondary:hover{background:var(--soft-blue)}
+.button.danger{background:var(--surface);border-color:#e5b7be;color:#9b2436}
+.button.danger:not(:disabled):hover{background:#fff0f2}
 .button.small{padding:5px 9px;min-height:31px;font-size:11px}
 .actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .field{display:grid;gap:6px;min-width:0;color:var(--text);font-size:12px;font-weight:700}

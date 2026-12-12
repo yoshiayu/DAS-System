@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { Pencil, Plus } from "lucide-react";
 import { z } from "zod";
 import { getCoreRowModel, getFilteredRowModel, getPaginationRowModel, flexRender, useReactTable, createColumnHelper } from "@tanstack/react-table";
-import { categories, date, query, write, type Audit, type Individual, type Item, type MemberOption, type Role, type SchoolClass, type Student, type Team } from "./api";
+import { api, categories, query, write, type Individual, type Item, type MemberOption, type Role, type SchoolClass, type Student, type Team } from "./api";
 import { Badge, Empty, ErrorNote, External, Field, Form, Panel, Radar, ResultTable, useData } from "./ui";
 
 import { RosterImport } from "./roster-import";
@@ -92,6 +92,14 @@ export function Students({ school, classes, canWrite, run, pending }: Controls &
     </Form>
       {edit && <>
         <p className="note">学籍番号の訂正と、任意項目の明示的な削除は個別編集で行います。</p>
+        <div className="actions student-transfer"><button type="button" className={edit.active?"button danger":"button secondary"} disabled={pending}
+          onClick={()=>{
+            if (edit.active && !window.confirm(`「${edit.name}」を無効にしますか？ 学生情報は保存され、再有効化できます。`)) return;
+            void run(async()=>{
+              await api(edit.active?`/students/${edit.id}`:`/students/${edit.id}/restore`,{method:edit.active?"DELETE":"PUT"});
+              setEdit(null);
+            },edit.active?"学生を無効にしました。":"学生を有効にしました。");
+          }}>{edit.active?"学生を無効にする":"学生を有効に戻す"}</button></div>
         {classes.length>1 && <div className="stack student-transfer">
           <Field label="移動先のクラス"><select value={targetClass} onChange={event=>setTargetClass(event.target.value)}>
             <option value="">クラスを選択</option>{classes.filter(item=>item.id!==school.id).map(item=>
@@ -119,7 +127,15 @@ export function Teams({ school, teams, roles, canWrite, run, pending }: Controls
   return <><ErrorNote error={people.error ?? members.error ?? matches.error}/>
     <Panel title="チーム一覧">{teams.length ? <div className="table-wrap"><table><thead><tr><th>チーム</th><th>アプリケーション</th><th>人数</th><th>ベースライン</th><th>操作</th></tr></thead>
       <tbody>{teams.map(team => <tr key={team.id}><td>{team.name}</td><td>{team.project_name}</td><td>{team.format}名</td><td>{team.baseline_ref ?? "—"}</td>
-      <td>{canWrite && <button className="button secondary small" onClick={() => setEdit(team)}><Pencil size={13}/>編集</button>}</td></tr>)}</tbody></table></div> : <Empty title="チームが登録されていません"/>}</Panel>
+      <td>{canWrite && <div className="actions"><button className="button secondary small" onClick={() => setEdit(team)}><Pencil size={13}/>編集</button>
+        <button className="button danger small" disabled={pending || !!team.finalized_at} aria-label={team.name+"を削除"}
+          onClick={()=>{
+            if (!window.confirm(`「${team.name}」を削除しますか？ チームの所属と役職の割り当てが解除されます。`)) return;
+            void run(async()=>{
+              await api(`/teams/${team.id}`,{method:"DELETE"});
+              if (edit?.id===team.id) setEdit(null);
+            },"チームを削除しました。");
+          }}>削除</button></div>}</td></tr>)}</tbody></table></div> : <Empty title="チームが登録されていません"/>}</Panel>
     {canWrite && (!edit || members.data) && <Panel title={edit?"チーム・役職の編集":"チームを登録"}
       detail="1〜5名で編成します。同じ学生を複数の役職に選ぶと兼務になります。"
       action={edit && <button className="button secondary small" onClick={() => setEdit(null)}>新規登録へ</button>}>
@@ -161,32 +177,6 @@ export function Teams({ school, teams, roles, canWrite, run, pending }: Controls
       {roles.map(role => <option value={role.code} key={role.code}>{role.code} · {role.name}</option>)}</select></Field>
       {matches.data?.map(match => <div className="list-item" key={match.id}><strong>{match.name}</strong><span>{match.team_name}</span></div>)}
       {reverse && matches.data?.length===0 && <Empty title="担当者がいません"/>}</div></Panel></>;
-}
-
-export function Settings({ school,classes,admin,canWrite,run,pending }: { school:SchoolClass|null; classes:SchoolClass[]; admin:boolean; canWrite:boolean; run:Runner; pending:boolean }) {
-  const audit = useData<Audit[]>(school && canWrite ? query("/audit-logs",{ classId:school.id }) : null);
-  const [open,setOpen] = useState(false);
-  return <>{admin && <><div className="two-columns"><Panel title="クラスを登録">
-    <Form submit={values => run(() => write("/classes",{ academicYear:Number(values.get("year")),semester:field(values,"semester"),name:field(values,"name") }))}>
-      <Field label="年度"><input name="year" type="number" min={2000} max={2100} defaultValue={2026} required/></Field>
-      <Field label="学期"><select name="semester" defaultValue="後期"><option>前期</option><option>後期</option></select></Field>
-      <Field label="クラス名"><input name="name" required maxLength={100}/></Field><button className="button primary" disabled={pending}>クラスを登録</button>
-    </Form></Panel><Panel title="最終審査の開始" detail="最終提出物、完成アプリ、発表、開発履歴が確認できる段階で開始します。">
-      {school?.phase==="FINAL" ? <Badge tone="success">最終審査中</Badge> : school?.session_id ? <div className="stack">
-        <label className="actions"><input type="checkbox" checked={open} onChange={event => setOpen(event.target.checked)}/> {school.name}の最終審査を開始する</label>
-        <button className="button primary" disabled={pending || !open} onClick={() => void run(async () => {
-          await write(`/evaluation-sessions/${school.session_id}/phase`,{},"PUT");setOpen(false);
-        },"最終審査を開始しました。")}>最終審査を開始</button></div> : <Empty title="評価セッションがありません"/>}</Panel></div>
-      <Panel title="アカウントを発行"><Form submit={values => run(() => write("/accounts",{ username:field(values,"username"),password:String(values.get("password")),
-        role:field(values,"role"),classIds:values.getAll("classes").map(Number) }))}>
-        <Field label="ユーザー名"><input name="username" required maxLength={100}/></Field>
-        <Field label="初期パスワード"><input name="password" type="password" minLength={12} required autoComplete="new-password"/></Field>
-        <Field label="システム権限"><select name="role"><option value="INSTRUCTOR">講師</option><option value="VIEWER">閲覧者</option><option value="ADMIN">管理者</option></select></Field>
-        <Field label="担当クラス"><select name="classes" multiple>{classes.map(value => <option key={value.id} value={value.id}>{value.name}</option>)}</select></Field>
-        <div className="actions full"><button className="button primary" disabled={pending}>発行</button></div>
-      </Form></Panel></>}
-    {canWrite && <><ErrorNote error={audit.error}/><Panel title="クラスの監査ログ">{audit.data?.length ? <div className="table-wrap"><table><thead><tr><th>日時（JST）</th><th>操作ユーザー</th><th>操作</th><th>対象</th></tr></thead>
-      <tbody>{audit.data.map(entry=><tr key={entry.id}><td>{date(entry.created_at)}</td><td>{entry.username}</td><td>{entry.action}</td><td>{entry.subject}</td></tr>)}</tbody></table></div> : <Empty title="操作履歴がありません"/>}</Panel></>}</>;
 }
 
 export function Rubrics({ school }: { school:SchoolClass|null }) {

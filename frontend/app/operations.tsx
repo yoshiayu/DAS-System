@@ -34,12 +34,25 @@ export function Documents({ team,school,canWrite,run,pending }: Controls & { tea
         <p>{deliverableTypes[file.category]} · {file.submitted_at ? new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}).format(new Date(file.submitted_at)).replaceAll("-","/") : "提出日時未記録"}</p>
         <div className="actions"><External url={file.source_url}>{file.source_url ? "参照リンク" : ""}</External>
           {file.file_name && <a className="link" href={`/api/v1/deliverables/${file.id}/download`}><Download size={14}/>{file.file_name}</a>}
-          {file.file_name && school.rubric_id && <button className="button secondary small" onClick={()=>setReviewId(file.id)}>文書内容を確認</button>}</div></div></div>) :
+          {file.file_name && school.rubric_id && <button className="button secondary small" onClick={()=>setReviewId(file.id)}>文書内容を確認</button>}
+          {canWrite && <button className="button danger small" disabled={pending} aria-label={file.title+"を削除"} onClick={()=>{
+            if (!window.confirm(`「${file.title}」と添付ファイル、対応する評価証拠を削除しますか？ チェックリストの確認記録は保持します。`)) return;
+            void run(async()=>{
+              await api(`/deliverables/${file.id}`,{method:"DELETE"});
+              if (reviewId===file.id) setReviewId(null);
+            },"提出物を削除しました。");
+          }}>削除</button>}</div></div></div>) :
         <Empty title="提出物がありません"/>}
     </Panel><Panel title="評価証拠" detail="提出物は登録すると評価証拠の選択肢に表示されます。">
       {evidence.data?.length ? evidence.data.map(record => <div className="list-item" key={record.id}><div><strong>{record.title}</strong><p>{record.notes}</p>
         {record.source_url && <External url={record.source_url}>参照リンク</External>}
-        {record.deliverable_id && record.file_name && <a className="link" href={`/api/v1/deliverables/${record.deliverable_id}/download`}>{record.file_name}</a>}</div><Badge>ID {record.id}</Badge></div>) : <Empty title="評価証拠がありません"/>}
+        {record.deliverable_id && record.file_name && <a className="link" href={`/api/v1/deliverables/${record.deliverable_id}/download`}>{record.file_name}</a>}</div>
+        <div className="actions"><Badge>ID {record.id}</Badge>
+          {canWrite && !record.deliverable_id && <button className="button danger small" disabled={pending} aria-label={record.title+"を削除"} onClick={()=>{
+            if (window.confirm(`評価証拠「${record.title}」を削除しますか？`)) {
+              void run(()=>api(`/evidence/${record.id}`,{method:"DELETE"}),"評価証拠を削除しました。");
+            }
+          }}>削除</button>}</div></div>) : <Empty title="評価証拠がありません"/>}
     </Panel></div>
     {reviewId && <Panel title="添付文書の確認" detail={files.data?.find(file=>file.id===reviewId)?.title} action={<button className="button secondary small" onClick={()=>setReviewId(null)}>閉じる</button>}>
       {review.isPending && <p className="note">文字を抽出しています。</p>}
@@ -129,7 +142,15 @@ export function Analysis({ team,canWrite,run,pending }: Controls & { team:Team }
       <button className="button secondary" disabled={pending}
         onClick={()=>void run(()=>write(`/repositories/${repo.id}/sync`,{full:true}),"全期間の再取得を予約しました。")}>全期間を再取得</button>
       <button className="button secondary" disabled={pending}
-        onClick={()=>void run(()=>write("/analysis/jobs",{repositoryId:repo.id}),"コード分析を予約しました。")}><CodeXml size={16}/>コードを分析</button></div>}
+        onClick={()=>void run(()=>write("/analysis/jobs",{repositoryId:repo.id}),"コード分析を予約しました。")}><CodeXml size={16}/>コードを分析</button>
+      <button className="button danger" disabled={pending} onClick={()=>{
+        if (window.confirm(`DASでの「${repo.owner}/${repo.repo}」の登録を解除しますか？`)) {
+          void run(async()=>{
+            await api(`/repositories/${repo.id}`,{method:"DELETE"});
+            setSelected(0);
+          },"リポジトリ登録を解除しました。");
+        }
+      }}>登録を解除</button></div>}
       {canWrite && <><Field label="同期開始日（JST）"><input type="date" value={from} max={to||undefined} onChange={event=>setFrom(event.target.value)}/></Field>
         <Field label="同期終了日（JST）"><input type="date" value={to} min={from||undefined} onChange={event=>setTo(event.target.value)}/></Field></>}</div> :
       <Empty title="リポジトリが登録されていません"/>}</Panel>

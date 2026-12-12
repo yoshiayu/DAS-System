@@ -7,12 +7,10 @@ import jakarta.validation.constraints.*;
 import com.das.auth.Access;
 import com.das.assessment.AssessmentService;
 import tools.jackson.databind.ObjectMapper;
-import com.das.auth.SecurityConfig;
 import org.springframework.http.MediaType;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -20,20 +18,19 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/v1")
 class SchoolController {
     private static final String WRITE = "hasAnyRole('ADMIN','INSTRUCTOR')";
+    private static final Set<String> RETAINED_AUDIT=Set.of("ASSESSMENT_FINALIZED","ASSESSMENT_REOPENED","AUDIT_LOG_DELETED");
     private final SchoolService school;
     private final JdbcClient db;
     private final Access access;
-    private final PasswordEncoder encoder;
     private final StudentImports imports;
     private final AssessmentService assessments;
     private final ObjectMapper json;
 
-    SchoolController(SchoolService school,JdbcClient db,Access access,PasswordEncoder encoder,StudentImports imports,
+    SchoolController(SchoolService school,JdbcClient db,Access access,StudentImports imports,
                      AssessmentService assessments,ObjectMapper json) {
         this.school = school;
         this.db = db;
         this.access = access;
-        this.encoder = encoder;
         this.imports = imports;
         this.assessments=assessments;
         this.json=json;
@@ -41,9 +38,6 @@ class SchoolController {
 
     record ClassInput(@Min(2000) @Max(2100) int academicYear, @NotBlank @Size(max=16) String semester,
                       @NotBlank @Size(max=100) String name) {}
-    record AccountInput(@Pattern(regexp="[A-Za-z0-9_.@-]{2,100}") @NotBlank String username,
-                        @NotBlank String password, @Pattern(regexp="ADMIN|INSTRUCTOR|VIEWER") @NotBlank String role,
-                        @NotNull Set<@Positive Long> classIds) {}
     record PasteInput(@Positive long classId,StudentImports.Mode mode,@NotBlank @Size(max=200_000) String text) {}
     record ClassTransfer(@Positive long classId) {}
 
@@ -51,7 +45,7 @@ class SchoolController {
     List<Map<String,Object>> classes() {
         return db.sql("""
             select c.*, e.id session_id, e.rubric_id, e.phase from classes c left join evaluation_sessions e on e.class_id=c.id
-            where ? or exists(select 1 from account_classes a where a.class_id=c.id and a.username=?)
+            where c.archived_at is null and (? or exists(select 1 from account_classes a where a.class_id=c.id and a.username=?))
             order by c.academic_year desc,c.semester,c.name
             """).params(access.admin(), access.username()).query().listOfRows();
     }
@@ -62,13 +56,74 @@ class SchoolController {
     Map<String, Long> addClass(@RequestBody @Valid ClassInput input) {
         long id = db.sql("insert into classes(academic_year,semester,name) values (?,?,?) returning id")
             .params(input.academicYear(), input.semester(), input.name().strip()).query(Long.class).single();
-        db.sql("""
+        setClassRubric(id,input);
+        access.audit(id, "CLASS_CREATED", Long.toString(id));
+        return Map.of("id", id);
+    }
+
+    @GetMapping("/admin/classes")
+    @PreAuthorize("hasRole('ADMIN')")
+    List<Map<String,Object>> manageClasses() {
+        return db.sql("select id,academic_year,semester,name,archived_at from classes order by archived_at nulls first, academic_year desc,semester,name")
+            .query().listOfRows();
+    }
+
+    @PutMapping("/classes/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Transactional
+    void updateClass(@PathVariable long id,@RequestBody @Valid ClassInput input) {
+        var before=db.sql("select academic_year,semester from classes where id=? for update").param(id).query().listOfRows()
+            .stream().findFirst().orElseThrow(()->missing("クラスが見つかりません。"));
+        boolean periodChanged=!before.get("academic_year").equals(input.academicYear()) || !before.get("semester").equals(input.semester());
+        if (periodChanged && db.sql("""
+            select exists(select 1 from teams where class_id=:id)
+                or exists(select 1 from evaluation_sessions where class_id=:id and phase='FINAL')
+            """).param("id",id).query(Boolean.class).single()) {
+            throw conflict("チーム登録後または最終審査開始後は、年度・学期を変更できません。クラス名は変更できます。");
+        }
+        db.sql("update classes set academic_year=?,semester=?,name=? where id=?")
+            .params(input.academicYear(),input.semester(),input.name().strip(),id).update();
+        if (periodChanged && setClassRubric(id,input)==0) {
+            db.sql("delete from evaluation_sessions where class_id=?").param(id).update();
+        }
+        access.audit(id,"CLASS_UPDATED",Long.toString(id));
+    }
+
+    @DeleteMapping("/classes/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Transactional
+    void archiveClass(@PathVariable long id) {
+        setClassArchived(id,true);
+    }
+
+    @PutMapping("/classes/{id}/restore")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Transactional
+    void restoreClass(@PathVariable long id) {
+        setClassArchived(id,false);
+    }
+
+    private void setClassArchived(long id,boolean archive) {
+        int changed=db.sql("""
+            update classes set archived_at=case when :archive then now() else null end
+            where id=:id and (archived_at is null)=:archive
+            """).param("archive",archive).param("id",id).update();
+        if (changed==0) {
+            if (!db.sql("select exists(select 1 from classes where id=?)").param(id).query(Boolean.class).single()) {
+                throw missing("クラスが見つかりません。");
+            }
+            return;
+        }
+        access.audit(id,archive?"CLASS_ARCHIVED":"CLASS_RESTORED",Long.toString(id));
+    }
+
+    private int setClassRubric(long id,ClassInput input) {
+        return db.sql("""
             insert into evaluation_sessions(class_id,rubric_id,yeas_version)
             select ?, r.id,(select v.id from yeas_versions v where v.rubric_id=r.id order by published desc,id desc limit 1)
             from rubric_versions r where active and academic_year=? and semester=? order by r.id desc limit 1
-            """).params(id, input.academicYear(), input.semester()).update();
-        access.audit(id, "CLASS_CREATED", Long.toString(id));
-        return Map.of("id", id);
+            on conflict(class_id) do update set rubric_id=excluded.rubric_id,yeas_version=excluded.yeas_version
+            """).params(id,input.academicYear(),input.semester()).update();
     }
 
     @GetMapping("/academic-years")
@@ -88,25 +143,15 @@ class SchoolController {
     }
 
     @PutMapping("/evaluation-sessions/{sessionId}/phase")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize(WRITE)
     @Transactional
     void openFinal(@PathVariable long sessionId) {
-        long classId = db.sql("update evaluation_sessions set phase='FINAL' where id=? returning class_id")
+        long classId = db.sql("select class_id from evaluation_sessions where id=?")
             .param(sessionId).query(Long.class).optional().orElseThrow(() -> missing("評価セッションが見つかりません。"));
-        access.audit(classId, "FINAL_PHASE_OPENED", Long.toString(sessionId));
-    }
-
-    @PostMapping("/accounts")
-    @PreAuthorize("hasRole('ADMIN')")
-    @Transactional
-    void addAccount(@RequestBody @Valid AccountInput input) {
-        SecurityConfig.validatePassword(input.password());
-        db.sql("insert into accounts values (?,?,?)")
-            .params(input.username(), encoder.encode(input.password()), input.role()).update();
-        for (long id : input.classIds()) {
-            db.sql("insert into account_classes values (?,?)").params(input.username(), id).update();
+        school.lockClass(classId);
+        if (db.sql("update evaluation_sessions set phase='FINAL' where id=? and phase='DEVELOPMENT'").param(sessionId).update()!=0) {
+            access.audit(classId,"FINAL_PHASE_OPENED",Long.toString(sessionId));
         }
-        access.audit(null, "ACCOUNT_CREATED", input.username());
     }
 
     @GetMapping("/students")
@@ -165,6 +210,12 @@ class SchoolController {
     @PreAuthorize(WRITE)
     void archiveStudent(@PathVariable long id) {
         school.archiveStudent(id);
+    }
+
+    @PutMapping("/students/{id}/restore")
+    @PreAuthorize(WRITE)
+    void restoreStudent(@PathVariable long id) {
+        school.restoreStudent(id);
     }
 
     @PutMapping("/students/{id}/class")
@@ -231,6 +282,12 @@ class SchoolController {
         return Map.of("id", school.saveTeam(id, input));
     }
 
+    @DeleteMapping("/teams/{id}")
+    @PreAuthorize(WRITE)
+    void deleteTeam(@PathVariable long id) {
+        school.deleteTeam(id);
+    }
+
     @GetMapping("/teams/{id}/members")
     List<Map<String,Object>> members(@PathVariable long id) {
         return school.members(id);
@@ -261,9 +318,32 @@ class SchoolController {
 
     @GetMapping("/audit-logs")
     @PreAuthorize(WRITE)
-    List<Map<String,Object>> audit(@RequestParam long classId) {
-        access.requireClass(classId);
-        return db.sql("select id,username,action,subject,detail::text detail,created_at from audit_logs where class_id=? order by id desc limit 250")
-            .param(classId).query().listOfRows();
+    List<Map<String,Object>> audit(@RequestParam(required=false) Long classId,
+                                   @RequestParam(required=false) @Positive Long before) {
+        if (!access.admin()) {
+            if (classId==null) throw new org.springframework.security.access.AccessDeniedException("管理者の権限が必要です。");
+            access.requireClass(classId);
+        }
+        return db.sql("""
+            select id,username,action,subject,detail::text detail,created_at,
+                action not in (:retained) deletable
+            from audit_logs where class_id is not distinct from cast(:id as bigint)
+                and (cast(:before as bigint) is null or id<:before)
+            order by id desc limit 250
+            """).param("retained",RETAINED_AUDIT).param("id",classId).param("before",before).query().listOfRows();
+    }
+
+    @DeleteMapping("/audit-logs/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Transactional
+    void deleteAudit(@PathVariable long id) {
+        var row=db.sql("select class_id,action from audit_logs where id=? for update").param(id).query().listOfRows().stream()
+            .findFirst().orElseThrow(()->missing("監査ログが見つかりません。"));
+        String action=(String)row.get("action");
+        if (RETAINED_AUDIT.contains(action)) {
+            throw conflict("評価の確定・再開と監査ログの削除記録は保持します。");
+        }
+        db.sql("delete from audit_logs where id=?").param(id).update();
+        access.audit((Long)row.get("class_id"),"AUDIT_LOG_DELETED",Long.toString(id)+": "+action);
     }
 }

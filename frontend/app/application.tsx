@@ -8,7 +8,8 @@ import { Activity, ArrowDownToLine, ArrowRight, BookOpen, ChartNoAxesCombined, C
   FileCheck2, GitBranch, GraduationCap, LayoutDashboard, LogOut, Menu, ShieldCheck, SlidersHorizontal, Users, Workflow } from "lucide-react";
 import { api, ApiError, query, type Person, type SchoolClass, type Team, type MemberOption, type Role, type Assessment, num } from "./api";
 import { Badge, Chart, chartBlue, Empty, ErrorNote, Field, Panel, Radar, useData } from "./ui";
-import { Students, Teams, Settings, Rubrics } from "./directory";
+import { Students, Teams, Rubrics } from "./directory";
+import { Settings } from "./settings";
 import { Evaluation, Comparison } from "./evaluation";
 import { Documents, Analysis, AnalysisComparison } from "./operations";
 
@@ -51,7 +52,7 @@ function Login({ done }: { done: () => void }) {
   return <main className="login"><section className="login-intro"><Brand/><div className="login-copy"><span className="eyebrow">開発審査ワークスペース</span>
     <h1>チーム開発総合評価・<br/>技術分析システム</h1><p>提出物、開発履歴、評価根拠を確認し、最終審査の結果を記録します。</p></div>
     <div className="login-motif" aria-hidden="true"><div/><div/><div/><div/></div></section>
-    <section className="login-main"><div className="login-box"><ShieldCheck size={32}/><h2>ログイン</h2><p>管理者または講師から発行されたアカウントでログインしてください。</p>
+    <section className="login-main"><div className="login-box"><ShieldCheck size={32}/><h2>ログイン</h2><p>発行されたユーザー名とパスワードでログインしてください。</p>
       <ErrorNote error={error}/><form onSubmit={submit}><Field label="ユーザー名"><input {...register("username",{required:true})} required autoComplete="username"/></Field>
       <Field label="パスワード"><input {...register("password",{required:true})} type="password" required autoComplete="current-password"/></Field>
       <Button type="submit" disabled={isSubmitting}>{isSubmitting ? "認証中…" : "ログイン"}<ArrowRight size={18}/></Button></form>
@@ -142,7 +143,10 @@ function Workspace({ user,initialPage }: { user: Person;initialPage:Section }) {
     setError(null);
     setPending(true);
     try { await action(); await client.invalidateQueries(); setNotice(message); }
-    catch (failure) { setError(failure as Error); }
+    catch (failure) {
+      if (failure instanceof ApiError && failure.status===401) await client.invalidateQueries({queryKey:["/auth/me"]});
+      setError(failure as Error);
+    }
     finally { setPending(false); }
   }
 
@@ -184,7 +188,7 @@ function Workspace({ user,initialPage }: { user: Person;initialPage:Section }) {
       <ErrorNote error={error ?? classes.error ?? teams.error ?? members.error ?? personRoles.error}/>
       {notice && <div className="toast" role="status">{notice}</div>}
       {page === "dashboard" && <Dashboard school={school} teams={teams.data ?? []} navigate={navigate}/>}
-      {page === "settings" && <Settings school={school} classes={classes.data ?? []} admin={admin} canWrite={canWrite} run={run} pending={pending}/>}
+      {page === "settings" && <Settings school={school} admin={admin} canWrite={canWrite} run={run} pending={pending}/>}
       {page === "rubrics" && <Rubrics school={school}/>}
       {page === "students" && school && <Students key={school.id} school={school} classes={classes.data ?? []} canWrite={canWrite} run={run} pending={pending}/>}
       {page === "teams" && school && <Teams key={school.id} school={school} teams={teams.data ?? []} roles={roles.data ?? []} canWrite={canWrite} run={run} pending={pending}/>}
@@ -201,9 +205,13 @@ function Workspace({ user,initialPage }: { user: Person;initialPage:Section }) {
 }
 
 function Session({initialPage}:{initialPage:Section}) {
+  const client=useQueryClient();
   const session = useData<Person>("/auth/me");
   if (session.isPending) return <div className="initial">DAS を読み込み中…</div>;
-  if (session.error instanceof ApiError && session.error.status === 401) return <Login done={() => void session.refetch()}/>;
+  if (session.error instanceof ApiError && session.error.status === 401) return <Login done={()=>{
+    client.removeQueries({predicate:entry=>entry.queryKey[0]!=="/auth/me"});
+    void session.refetch();
+  }}/>;
   if (!session.data) return <main className="connection"><Brand/><ErrorNote error={session.error}/><button className="button primary" onClick={() => void session.refetch()}>再接続</button></main>;
   return <Workspace user={session.data} initialPage={initialPage}/>;
 }

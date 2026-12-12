@@ -15,6 +15,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.context.SecurityContextHolderFilter;
 
 @Configuration
 @EnableMethodSecurity
@@ -26,10 +27,23 @@ public class SecurityConfig {
 
     @Bean
     UserDetailsService users(JdbcClient db) {
-        return username -> db.sql("select * from accounts where username = ?").param(username)
-            .query((rs, n) -> User.withUsername(rs.getString("username"))
-                .password(rs.getString("password_hash")).roles(rs.getString("authority")).build())
+        return login -> db.sql("""
+            select username,login_name,password_hash,authority,auth_version from accounts where login_name=? and retired_at is null
+            """).param(login)
+            .query((rs, n) -> new AccountPrincipal(rs.getString("username"),rs.getString("login_name"),
+                rs.getString("password_hash"),rs.getString("authority"),rs.getLong("auth_version")))
             .optional().orElseThrow(() -> new UsernameNotFoundException("Invalid credentials"));
+    }
+
+    static final class AccountPrincipal extends User {
+        final String loginName;
+        final long version;
+
+        AccountPrincipal(String username,String loginName,String password,String authority,long version) {
+            super(username,password,java.util.List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_"+authority)));
+            this.loginName=loginName;
+            this.version=version;
+        }
     }
 
     @Bean
@@ -40,8 +54,8 @@ public class SecurityConfig {
             validatePassword(password);
             if (db.sql("select count(*) from accounts where username = ?").param(username)
                     .query(Integer.class).single() == 0) {
-                db.sql("insert into accounts values (?, ?, 'ADMIN') on conflict do nothing")
-                    .params(username, encoder.encode(password)).update();
+                db.sql("insert into accounts(username,login_name,password_hash,authority) values (?,?,?,'ADMIN') on conflict do nothing")
+                    .params(username,username,encoder.encode(password)).update();
             }
         };
     }
@@ -53,8 +67,9 @@ public class SecurityConfig {
     }
 
     @Bean
-    SecurityFilterChain api(HttpSecurity http) throws Exception {
+    SecurityFilterChain api(HttpSecurity http,JdbcClient db) throws Exception {
         return http
+            .addFilterAfter(new AccountSessionFilter(db), SecurityContextHolderFilter.class)
             .addFilterBefore(new AuthRateLimit(), UsernamePasswordAuthenticationFilter.class)
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/actuator/health", "/api/v1/auth/csrf", "/api/v1/auth/login").permitAll()

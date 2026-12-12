@@ -55,6 +55,23 @@ class AnalysisController {
         return Map.of("id",id);
     }
 
+    @DeleteMapping("/repositories/{repoId}")
+    @PreAuthorize(WRITE)
+    @Transactional
+    void deleteRepository(@PathVariable long repoId) {
+        long classId=access.requireTeam(jobs.repository(repoId).teamId());
+        db.sql("select id from repositories where id=? for update").param(repoId).query(Long.class).optional()
+            .orElseThrow(()->missing("リポジトリが見つかりません。"));
+        if (db.sql("""
+            select exists(select 1 from jobs where repository_id=:id)
+                or exists(select 1 from issue_classifications where repository_id=:id)
+            """).param("id",repoId).query(Boolean.class).single()) {
+            throw conflict("同期・コード分析・Issue分類の履歴があるリポジトリは解除できません。");
+        }
+        db.sql("delete from repositories where id=?").param(repoId).update();
+        access.audit(classId,"REPOSITORY_REMOVED",Long.toString(repoId));
+    }
+
     @PostMapping("/repositories/{repoId}/connection-test")
     @PreAuthorize(WRITE)
     Map<String,Object> connection(@PathVariable long repoId) {

@@ -22,7 +22,7 @@ test("ブラウザーで登録、採点、Excel取込、再確定、最終PDF出
   await page.getByRole("button",{name:"設定・監査ログ",exact:true}).click();
   await page.getByLabel("クラス名").fill(className);
   await page.getByRole("button",{name:"クラスを登録",exact:true}).click();
-  await expect(page.getByRole("status")).toHaveText("保存しました。");
+  await expect(page.getByRole("status")).toHaveText("クラスを登録しました。");
   const classRows = await (await request.get("/api/v1/classes")).json() as { id:number;name:string;session_id:number;rubric_id:string }[];
   const school = classRows.find(row=>row.name===className)!;
   await page.getByLabel("クラス",{exact:true}).selectOption(String(school.id));
@@ -42,7 +42,7 @@ test("ブラウザーで登録、採点、Excel取込、再確定、最終PDF出
     await page.getByLabel(new RegExp("^"+code+" ·")).selectOption(String(student.id));
   }
   await page.getByRole("button",{name:"登録",exact:true}).click();
-  await expect(page.getByRole("cell",{name:"検証チーム"})).toBeVisible();
+  await expect(page.getByRole("cell",{name:"検証チーム",exact:true})).toBeVisible();
   const [team]=await (await request.get(`/api/v1/classes/${school.id}/teams`)).json() as {id:number}[];
 
   await page.getByRole("button",{name:"提出物・評価根拠",exact:true}).click();
@@ -255,4 +255,87 @@ test("ブラウザーで登録、採点、Excel取込、再確定、最終PDF出
   await expect(page.getByText("1件の登録プレビュー")).toBeVisible();
   await page.getByRole("button",{name:"一括登録・更新",exact:true}).click();
   await expect(page.getByRole("cell",{name:"検証 太郎",exact:true})).toBeVisible();
+});
+
+test("誤登録を取り消せる箇所と関連データの保護",async ({page})=>{
+  const request=page.request;
+  await page.goto("/");
+  await page.getByLabel("ユーザー名").fill(process.env.DAS_TEST_ADMIN_USER ?? "admin");
+  await page.getByLabel("パスワード").fill(password!);
+  await page.getByRole("button",{name:"ログイン",exact:true}).click();
+  await expect(page.getByRole("heading",{name:"ダッシュボード",exact:true})).toBeVisible();
+  const className="誤登録検証 "+Date.now();
+  const school=await (await mutation(request,"/classes",{academicYear:2026,semester:"後期",name:className})).json();
+  const student=await (await mutation(request,"/students",{classId:school.id,studentNumber:"001",name:"復元確認"})).json();
+  async function openClass(section:string) {
+    await page.reload();
+    await page.getByLabel("クラス",{exact:true}).selectOption(String(school.id));
+    await page.getByRole("button",{name:section,exact:true}).click();
+  }
+  await openClass("学生管理");
+  const studentRow=page.getByRole("row").filter({hasText:"復元確認"});
+  await studentRow.getByRole("button",{name:"編集"}).click();
+  page.once("dialog",dialog=>dialog.dismiss());
+  await page.getByRole("button",{name:"学生を無効にする"}).click();
+  await expect(studentRow.getByRole("cell",{name:"有効",exact:true})).toBeVisible();
+  page.once("dialog",dialog=>dialog.accept());
+  await page.getByRole("button",{name:"学生を無効にする"}).click();
+  await expect(studentRow.getByRole("cell",{name:"無効",exact:true})).toBeVisible();
+  await studentRow.getByRole("button",{name:"編集"}).click();
+  await page.getByRole("button",{name:"学生を有効に戻す"}).click();
+  await expect(studentRow.getByRole("cell",{name:"有効",exact:true})).toBeVisible();
+  expect((await (await request.get(`/api/v1/students/${student.id}`)).json()).id).toBe(student.id);
+
+  const teamInput={classId:school.id,name:"誤登録チーム",projectName:"検証",format:1,
+    members:[{studentId:student.id,roles:["PL","TL","DL","DBL","QAL"]}]};
+  const mistakenTeam=await (await mutation(request,"/teams",teamInput)).json();
+  await mutation(request,`/students/${student.id}`,undefined,"DELETE",409);
+  await openClass("チーム・役職");
+  page.once("dialog",dialog=>dialog.accept());
+  await page.getByRole("button",{name:"誤登録チームを削除"}).click();
+  await expect(page.getByRole("cell",{name:"誤登録チーム",exact:true})).toHaveCount(0);
+  expect((await request.get(`/api/v1/teams/${mistakenTeam.id}`)).status()).toBe(404);
+  const team=await (await mutation(request,"/teams",{...teamInput,name:"削除操作検証チーム"})).json();
+
+  await openClass("提出物・評価根拠");
+  await page.getByRole("combobox",{name:"チーム",exact:true}).selectOption(String(team.id));
+  await page.getByLabel("資料名").fill("誤登録した提出物");
+  await page.getByLabel("参照URL",{exact:true}).first().fill("https://example.com/deliverable");
+  await page.getByRole("button",{name:"登録・更新"}).click();
+  await expect(page.getByRole("button",{name:"誤登録した提出物を削除"})).toBeVisible();
+  const [linked]=await (await request.get(`/api/v1/evidence?teamId=${team.id}`)).json();
+  await mutation(request,`/evidence/${linked.id}`,undefined,"DELETE",409);
+  await mutation(request,`/teams/${team.id}`,undefined,"DELETE",409);
+  page.once("dialog",dialog=>dialog.accept());
+  await page.getByRole("button",{name:"誤登録した提出物を削除"}).click();
+  await expect(page.getByText("提出物がありません",{exact:true})).toBeVisible();
+  expect(await (await request.get(`/api/v1/evidence?teamId=${team.id}`)).json()).toEqual([]);
+
+  await page.getByLabel("評価証拠名").fill("誤登録した評価証拠");
+  await page.getByLabel("確認内容").fill("削除の検証用");
+  await page.getByRole("button",{name:"評価証拠を登録"}).click();
+  page.once("dialog",dialog=>dialog.accept());
+  await page.getByRole("button",{name:"誤登録した評価証拠を削除"}).click();
+  await expect(page.getByText("評価証拠がありません",{exact:true})).toBeVisible();
+
+  const repo=await (await mutation(request,"/repositories",{teamId:team.id,owner:"example",repository:"wrong-repo",ref:"main"})).json();
+  await page.getByRole("button",{name:"GitHub・技術分析",exact:true}).click();
+  page.once("dialog",dialog=>dialog.accept());
+  await page.getByRole("button",{name:"登録を解除",exact:true}).click();
+  await expect(page.getByText("リポジトリが登録されていません",{exact:true})).toBeVisible();
+  expect((await request.get(`/api/v1/github/sync-status?repositoryId=${repo.id}`)).status()).toBe(404);
+
+  await page.getByRole("button",{name:"設定・監査ログ",exact:true}).click();
+  await page.getByLabel(className+"の最終審査を開始する").check();
+  await page.getByRole("button",{name:"最終審査を開始",exact:true}).click();
+  await expect(page.getByRole("status")).toHaveText("最終審査を開始しました。");
+  const evidence=await (await mutation(request,"/evidence",{teamId:team.id,title:"採点に使う証拠",notes:"保護の検証"})).json();
+  const classes=await (await request.get("/api/v1/classes")).json();
+  const sessionId=classes.find((row:{id:number})=>row.id===school.id).session_id;
+  await mutation(request,"/assessments/draft",{sessionId,teamId:team.id,revision:0,
+    marks:[{studentKey:0,itemCode:"TEAM-01",grade:"A",evidenceId:evidence.id,comment:"検証"}]},"PUT");
+  await mutation(request,`/evidence/${evidence.id}`,undefined,"DELETE",409);
+  await mutation(request,`/teams/${team.id}`,undefined,"DELETE",409);
+  const draft=await (await request.get(`/api/v1/assessments/teams/${team.id}?sessionId=${sessionId}`)).json();
+  expect(draft.marks[0].evidenceId).toBe(evidence.id);
 });

@@ -31,7 +31,7 @@ export type ActivityResult = { partial: boolean; period?:{from?:string;to?:strin
   issueComments?:{issue:number;author:string;createdAt:string;url:string;summary:string}[];
   branches?:{name:string;sha:string;protected:boolean}[]; issues: { number: number; title: string; state: string; url: string; issueBodyChecks: Record<string,boolean>; managementChecks?:Record<string,boolean>; projectFields?:{field:string;value:string;project:string;url:string}[]; milestone?:string;milestoneDueAt?:string;dueDate?:string;classification?:string }[]; commits: { sha: string; title: string; author: string; studentId: number | null; url: string; kind?:string;
     change?:{added:number;deleted:number;files:number;possiblyPartial:boolean}; coauthors?:string[] }[]; pullRequests: { number: number; title: string; author: string; url: string }[]; reviews: { pullRequest: number; author: string; state: string; url: string }[] };
-export type Audit = { id: number; username: string; action: string; subject: string; created_at: string };
+export type Audit = { id: number; username: string; action: string; subject: string; created_at: string; deletable:boolean };
 
 export const gradeLabels: Record<string,string> = { S: "S · 100%", A: "A · 80%", B: "B · 60%", C: "C · 40%", D: "D · 20%", NOT_DONE: "未実施 · 0%" };
 export const categories: Record<string,string> = { TEAM: "チーム全体評価", PL: "PL", TL: "TL", DL: "DL", DBL: "DBL", QAL: "QAL", INDIVIDUAL: "個人開発評価" };

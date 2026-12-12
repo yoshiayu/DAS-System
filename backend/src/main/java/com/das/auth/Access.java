@@ -30,6 +30,9 @@ public class Access {
     }
 
     public void requireClass(long classId) {
+        if (!db.sql("select exists(select 1 from classes where id=? and archived_at is null)").param(classId).query(Boolean.class).single()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND,"有効なクラスが見つかりません。");
+        }
         if (!admin() && !db.sql("select exists(select 1 from account_classes where username=? and class_id=?)")
                 .params(username(), classId).query(Boolean.class).single()) {
             throw new AccessDeniedException("クラスへのアクセス権限がありません。");

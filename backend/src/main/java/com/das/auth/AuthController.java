@@ -15,7 +15,10 @@ class AuthController {
 
     @GetMapping("/me")
     Map<String, Object> me(Authentication authentication) {
-        return Map.of("username", authentication.getName(), "roles", authentication.getAuthorities().stream()
-            .map(role -> role.getAuthority().substring(5)).toList());
+        String login=authentication.getPrincipal() instanceof SecurityConfig.AccountPrincipal account
+            ? account.loginName : authentication.getName();
+        return Map.of("username",login,"roles",authentication.getAuthorities().stream()
+            .map(org.springframework.security.core.GrantedAuthority::getAuthority)
+            .filter(role->role.startsWith("ROLE_")).map(role->role.substring(5)).toList());
     }
 }

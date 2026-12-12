@@ -50,6 +50,9 @@ class AiJobs {
             throw invalid("評価項目に割り当てられた学生を指定してください。");
         }
         var requested=Set.copyOf(input.evidenceIds());
+        long classId=access.requireTeam(input.teamId());
+        db.sql("select id from teams where id=? for key share").param(input.teamId()).query(Long.class).optional()
+            .orElseThrow(()->missing("チームが見つかりません。"));
         var evidence=db.sql("select id,left(notes,400) summary from assessment_evidence_catalog where team_id=:team and id in (:ids) order by id")
             .param("team",input.teamId()).param("ids",requested).query().listOfRows();
         if (evidence.size()!=requested.size()) throw invalid("チームに属する評価根拠を選択してください。");
@@ -64,7 +67,6 @@ class AiJobs {
             基準: %s
             根拠一覧: %s
             """.formatted(item.name(),item.description(),json.writeValueAsString(evidence));
-        long classId=access.requireTeam(input.teamId());
         long id=db.sql("""
             insert into ai_jobs(session_id,team_id,student_key,item_code,provider,model,prompt_version,prompt,
                 prompt_sha256,evidence_ids,requested_by)

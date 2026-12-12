@@ -87,7 +87,7 @@ class SchoolService {
 
     void lockClass(long classId) {
         access.requireClass(classId);
-        db.sql("select id from classes where id=? for no key update").param(classId).query(Long.class).optional()
+        db.sql("select id from classes where id=? and archived_at is null for no key update").param(classId).query(Long.class).optional()
             .orElseThrow(()->missing("クラスが見つかりません。"));
     }
 
@@ -125,13 +125,25 @@ class SchoolService {
 
     @Transactional
     void archiveStudent(long id) {
-        lockClass(studentClass(id));
+        setStudentActive(id,false);
+    }
+
+    @Transactional
+    void restoreStudent(long id) {
+        setStudentActive(id,true);
+    }
+
+    private void setStudentActive(long id,boolean active) {
+        long classId=studentClass(id);
+        lockClass(classId);
         Student student = findStudent(id);
-        if (db.sql("select exists(select 1 from team_members where student_id=?)").param(id).query(Boolean.class).single()) {
-            throw conflict("所属チームが登録されている学生は無効化できません。");
+        if (student.classId!=classId) throw conflict("所属クラスが変更されています。学生一覧を読み込んでください。");
+        if (student.active==active) return;
+        if (!active && db.sql("select exists(select 1 from team_members where student_id=?)").param(id).query(Boolean.class).single()) {
+            throw conflict("所属チームがある学生は、チーム編成を変更してから無効化してください。");
         }
-        student.active = false;
-        access.audit(student.classId, "STUDENT_ARCHIVED", Long.toString(id));
+        student.active = active;
+        access.audit(classId,active?"STUDENT_RESTORED":"STUDENT_ARCHIVED",Long.toString(id));
     }
 
     List<Map<String,Object>> members(long teamId) {
@@ -146,7 +158,7 @@ class SchoolService {
 
     @Transactional
     long saveTeam(Long id, TeamInput input) {
-        access.requireClass(input.classId());
+        lockClass(input.classId());
         validateTeam(input);
         if (id == null) {
             id = db.sql("insert into teams(class_id,name,project_name,format,baseline_ref,development_theme,development_purpose,start_date,end_date,difficulty,final_ref) values (?,?,?,?,?,?,?,?,?,?,?) returning id")
@@ -162,8 +174,7 @@ class SchoolService {
             db.sql("update teams set name=?,project_name=?,format=?,baseline_ref=?,development_theme=?,development_purpose=?,start_date=?,end_date=?,difficulty=?,final_ref=? where id=?")
                 .params(input.name().strip(),input.projectName().strip(),input.format(),input.baselineRef(),
                     clean(input.developmentTheme()),clean(input.developmentPurpose()),input.startDate(),input.endDate(),input.difficulty(),input.finalRef(),id).update();
-            db.sql("delete from role_assignments where team_id=?").param(id).update();
-            db.sql("delete from team_members where team_id=?").param(id).update();
+            clearTeamMembers(id);
         }
         for (MemberInput member : input.members()) {
             db.sql("insert into team_members values (?,?,?)").params(id, input.classId(), member.studentId()).update();
@@ -173,6 +184,34 @@ class SchoolService {
         }
         access.audit(input.classId(), "TEAM_SAVED", id.toString());
         return id;
+    }
+
+    @Transactional
+    void deleteTeam(long id) {
+        long classId=access.requireTeam(id);
+        lockClass(classId);
+        db.sql("select id from teams where id=? for update").param(id).query(Long.class).optional()
+            .orElseThrow(()->missing("チームが見つかりません。"));
+        if (db.sql("""
+            select exists(select 1 from team_assessments where team_id=:id)
+                or exists(select 1 from evaluation_notes where team_id=:id)
+                or exists(select 1 from evidence where team_id=:id)
+                or exists(select 1 from deliverables where team_id=:id)
+                or exists(select 1 from deliverable_checks where team_id=:id)
+                or exists(select 1 from repositories where team_id=:id)
+                or exists(select 1 from ai_jobs where team_id=:id)
+                or exists(select 1 from ai_results where team_id=:id)
+            """).param("id",id).query(Boolean.class).single()) {
+            throw conflict("評価・提出物・チェック記録・GitHub登録などがあるチームは削除できません。関連する登録を確認してください。");
+        }
+        clearTeamMembers(id);
+        db.sql("delete from teams where id=?").param(id).update();
+        access.audit(classId,"TEAM_DELETED",Long.toString(id));
+    }
+
+    private void clearTeamMembers(long id) {
+        db.sql("delete from role_assignments where team_id=?").param(id).update();
+        db.sql("delete from team_members where team_id=?").param(id).update();
     }
 
     private void validateTeam(TeamInput input) {

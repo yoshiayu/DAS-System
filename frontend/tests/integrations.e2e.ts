@@ -468,3 +468,108 @@ test("公開GitHubを初回取得して差分同期する",async ({page})=>{
   await expect(page.getByText("差分同期後の全期間集計",{exact:false})).toBeVisible();
   console.log(`GitHub 実差分同期 Issues=${delta.result.issues.length} Commits=${delta.result.commits.length}`);
 });
+
+test("管理画面から講師を発行し、クラス・アカウント・監査ログを管理できる",async ({page,browser})=>{
+  test.skip(!password,"一時環境の管理者パスワードが必要です");
+  const admin=page.request;
+  await login(admin,process.env.DAS_TEST_ADMIN_USER??"admin",password!);
+  const suffix=Date.now().toString();
+  const className="講師担当 "+suffix;
+  const otherName="別クラス "+suffix;
+  const instructor="teacher."+suffix;
+  const renamed=instructor+".updated";
+  const initialPassword="Teacher-first-pass-456";
+  const updatedPassword="Teacher-new-pass-456";
+  const school=await requestJson<{id:number}>(admin,"/classes","POST",{academicYear:2026,semester:"後期",name:className});
+  const other=await requestJson<{id:number}>(admin,"/classes","POST",{academicYear:2026,semester:"後期",name:otherName});
+  const sessions=await requestJson<{id:number;session_id:number}[]>(admin,"/classes");
+  const session=sessions.find(row=>row.id===school.id)!;
+  const otherSession=sessions.find(row=>row.id===other.id)!;
+  const student=await requestJson<{id:number}>(admin,"/students","POST",{classId:school.id,studentNumber:"001",name:"講師管理テスト"});
+  const team=await requestJson<{id:number}>(admin,"/teams","POST",{classId:school.id,name:"講師採点チーム",projectName:"検証",format:1,
+    members:[{studentId:student.id,roles}]});
+  await requestJson(admin,"/accounts","POST",{username:instructor,password:initialPassword,role:"INSTRUCTOR",classIds:[]},400);
+  await page.goto("/settings");
+  await page.getByLabel("ユーザー名",{exact:true}).fill(instructor);
+  await page.getByLabel("初期パスワード").fill(initialPassword);
+  await page.getByLabel(`2026年度 後期 · ${className}`,{exact:true}).check();
+  await page.getByRole("button",{name:"発行",exact:true}).click();
+  await expect(page.getByRole("status")).toHaveText("アカウントを発行しました。");
+
+  const teacher=await browser.newContext(contextOptions);
+  try {
+    const view=await teacher.newPage();
+    await view.goto("/settings");
+    await view.getByLabel("ユーザー名").fill(instructor);
+    await view.getByLabel("パスワード").fill(initialPassword);
+    await view.getByRole("button",{name:"ログイン",exact:true}).click();
+    await expect(view.getByRole("heading",{name:"最終審査の開始"})).toBeVisible();
+    await expect(view.getByRole("heading",{name:"アカウント管理"})).toHaveCount(0);
+    expect((await requestJson<{id:number}[]>(teacher.request,"/classes")).map(row=>row.id)).toEqual([school.id]);
+    await requestJson(teacher.request,`/evaluation-sessions/${otherSession.session_id}/phase`,"PUT",{},403);
+    await view.getByLabel(className+"の最終審査を開始する").check();
+    await view.getByRole("button",{name:"最終審査を開始",exact:true}).click();
+    await expect(view.getByText("最終審査中",{exact:true})).toBeVisible();
+
+    await view.getByRole("button",{name:"評価入力",exact:true}).click();
+    await view.getByRole("combobox",{name:"チーム",exact:true}).selectOption(String(team.id));
+    await view.getByLabel("要件定義の評価",{exact:true}).selectOption("A");
+    await view.getByLabel("要件定義の判断理由",{exact:true}).fill("担当講師が確認しました。");
+    await view.getByRole("button",{name:"下書きを保存"}).click();
+    await expect(view.getByRole("status")).toHaveText("評価の下書きを保存しました。");
+    await requestJson(teacher.request,"/accounts","GET",undefined,403);
+
+    await page.getByRole("button",{name:className+"を編集",exact:true}).click();
+    await page.getByLabel("クラス名").fill(className+" 修正");
+    await page.getByRole("button",{name:"クラスの変更を保存"}).click();
+    await expect(page.getByRole("status")).toHaveText("クラスを更新しました。");
+    page.once("dialog",dialog=>dialog.accept());
+    await page.getByRole("button",{name:className+" 修正を削除",exact:true}).click();
+    await expect(page.getByRole("status")).toHaveText("クラスを削除しました。");
+    expect(await requestJson(teacher.request,"/classes")).toEqual([]);
+    await requestJson(teacher.request,`/students/${student.id}`,"GET",undefined,404);
+    await page.getByRole("button",{name:className+" 修正を復元",exact:true}).click();
+    await expect(page.getByRole("status")).toHaveText("クラスを復元しました。");
+    expect(await requestJson<{id:number}>(teacher.request,`/students/${student.id}`)).toMatchObject({id:student.id});
+
+    type AuditRow={id:number;action:string;subject:string;deletable:boolean};
+    const audit=await requestJson<AuditRow[]>(admin,`/audit-logs?classId=${school.id}`);
+    const log=audit.find(row=>row.action==="CLASS_UPDATED")!;
+    const older=await requestJson<AuditRow[]>(admin,`/audit-logs?classId=${school.id}&before=${log.id}`);
+    expect(older.length).toBeGreaterThan(0);
+    expect(older.every(row=>row.id<log.id)).toBe(true);
+    await requestJson(teacher.request,`/audit-logs/${log.id}`,"DELETE",undefined,403);
+    await page.getByLabel("監査ログの表示範囲").selectOption(String(school.id));
+    page.once("dialog",dialog=>dialog.accept());
+    await page.getByRole("button",{name:`監査ログ ${log.id} を削除`,exact:true}).click();
+    await expect(page.getByRole("status")).toHaveText("監査ログを削除しました。");
+    const after=await requestJson<AuditRow[]>(admin,`/audit-logs?classId=${school.id}`);
+    expect(after.some(row=>row.id===log.id)).toBe(false);
+    const deletion=after.find(row=>row.action==="AUDIT_LOG_DELETED" && row.subject.startsWith(String(log.id)+":"))!;
+    expect(deletion.deletable).toBe(false);
+    await requestJson(admin,`/audit-logs/${deletion.id}`,"DELETE",undefined,409);
+
+    await page.getByRole("button",{name:instructor+"を編集",exact:true}).click();
+    await page.getByLabel("ユーザー名",{exact:true}).fill(renamed);
+    await page.getByLabel("新しいパスワード（変更時のみ）").fill(updatedPassword);
+    await page.getByRole("button",{name:"アカウントの変更を保存"}).click();
+    await expect(page.getByRole("status")).toHaveText("アカウントを更新しました。");
+    await requestJson(teacher.request,"/auth/me","GET",undefined,401);
+    await login(teacher.request,renamed,updatedPassword);
+    expect(await requestJson(teacher.request,"/auth/me")).toMatchObject({username:renamed,roles:["INSTRUCTOR"]});
+    const draft=await requestJson<{marks:{grade:string}[]}>(teacher.request,`/assessments/teams/${team.id}?sessionId=${session.session_id}`);
+    expect(draft.marks[0]?.grade).toBe("A");
+
+    page.once("dialog",dialog=>dialog.accept());
+    await page.getByRole("button",{name:renamed+"を削除",exact:true}).click();
+    await expect(page.getByRole("status")).toHaveText("アカウントを削除しました。");
+    await requestJson(teacher.request,"/auth/me","GET",undefined,401);
+    const csrf=await requestJson<{header:string;token:string}>(teacher.request,"/auth/csrf");
+    const retired=await teacher.request.post("/api/v1/auth/login",{form:{username:renamed,password:updatedPassword},headers:{[csrf.header]:csrf.token}});
+    expect(retired.status()).toBe(401);
+    const self=process.env.DAS_TEST_ADMIN_USER??"admin";
+    await requestJson(admin,`/accounts/${self}`,"DELETE",undefined,409);
+  } finally {
+    await teacher.close();
+  }
+});
