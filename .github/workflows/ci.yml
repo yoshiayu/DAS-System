@@ -74,7 +74,22 @@ jobs:
           admin_password=$(openssl rand -hex 20)
           printf '::add-mask::%s\n' "$db_password" "$admin_password"
           printf 'POSTGRES_PASSWORD=%s\nDAS_ADMIN_PASSWORD=%s\nDAS_TEST_ADMIN_PASSWORD=%s\n' "$db_password" "$admin_password" "$admin_password" >> "$GITHUB_ENV"
-      - run: docker compose up -d --build
+      - name: Build Docker images
+        run: |
+          set -o pipefail
+          build_log=$(mktemp)
+          trap 'rm -f "$build_log"' EXIT
+          for delay in 20 40 0; do
+            if docker compose build 2>&1 | tee "$build_log"; then
+              exit 0
+            fi
+            if [ "$delay" -eq 0 ] || ! grep -Fq 'Received status code 429' "$build_log"; then
+              exit 1
+            fi
+            echo "Dependency download was rate limited. Retrying the Docker build in ${delay}s."
+            sleep "$delay"
+          done
+      - run: docker compose up -d --no-build
       - name: Wait for DAS
         run: |
           for attempt in $(seq 1 60); do
