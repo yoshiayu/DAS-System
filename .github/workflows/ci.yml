@@ -56,7 +56,8 @@ jobs:
       - run: npm run build
         working-directory: frontend
   compose-e2e:
-    runs-on: ubuntu-latest
+    # Keep this runner on an OS supported by the locked Playwright version.
+    runs-on: ubuntu-24.04
     env:
       DAS_SECURE_COOKIE: 'false'
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
