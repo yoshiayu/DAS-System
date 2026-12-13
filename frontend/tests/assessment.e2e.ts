@@ -218,6 +218,10 @@ test("ブラウザーで登録、採点、Excel取込、再確定、最終PDF出
   }
   await page.getByRole("button",{name:"レポート出力",exact:true}).click();
   await page.getByRole("combobox",{name:"チーム",exact:true}).selectOption("");
+  const studentResults=page.locator("section").filter({has:page.getByRole("heading",{name:"学生別結果",exact:true})});
+  await expect(studentResults.getByRole("table")).toHaveCount(1);
+  await expect(studentResults.getByRole("columnheader",{name:"チーム",exact:true})).toHaveCount(1);
+  await expect(studentResults.getByRole("row")).toHaveCount(4);
   const picker=page.getByLabel("出力するチーム");
   await expect(picker.getByRole("option")).toHaveCount(3);
   await picker.selectOption(teamIds.slice(0,2).map(String));

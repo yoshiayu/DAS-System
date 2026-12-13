@@ -44,12 +44,13 @@ a{text-decoration:none;color:inherit}
 .mobile-menu{display:none}
 .workspace-main{min-width:0}
 .topbar{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:68px;background:rgb(255 255 255 / .9);backdrop-filter:blur(12px);border-bottom:1px solid var(--border);padding:10px 32px}
-.breadcrumb{display:flex;align-items:center;gap:9px;color:var(--muted);white-space:nowrap}
+.breadcrumb{display:flex;align-items:center;gap:9px;min-width:0;color:var(--muted);white-space:nowrap}
 .breadcrumb svg{color:var(--accent)}
-.breadcrumb strong{color:var(--text);font-size:13px}
+.breadcrumb strong{overflow:hidden;text-overflow:ellipsis;color:var(--text);font-size:13px}
 .slash{color:var(--muted)}
-.class-select{position:relative;display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px}
-.class-select select{appearance:none;padding-right:34px;min-width:166px;background:var(--soft-blue)}
+.class-select{position:relative;display:flex;align-items:center;gap:10px;min-width:0;max-width:min(54%,28rem);color:var(--muted);font-size:12px}
+.class-select>span{flex:none;white-space:nowrap}
+.class-select select{appearance:none;width:auto;min-width:0;padding-right:34px;text-overflow:ellipsis;background:var(--soft-blue)}
 .class-select svg{position:absolute;right:10px;pointer-events:none}
 .content{max-width:1480px;margin:0 auto;padding:30px 32px 60px;display:flex;flex-direction:column;gap:20px}
 .page-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:3px}

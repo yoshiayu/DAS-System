@@ -116,9 +116,10 @@ export function Radar({ labels, values, maxima, label }: { labels: string[]; val
   }}/>;
 }
 
-export function ResultTable({ people, team }: { people: Individual[]; team?: string }) {
-  return <div className="table-wrap"><table><thead><tr>{team && <th>チーム</th>}<th>学生</th><th>担当役職</th><th>チーム / 40</th><th>役職 / 40</th><th>個人 / 20</th><th>総合 / 100</th><th>評価</th></tr></thead>
-    <tbody>{people.map(person => <tr key={person.studentId}>{team && <td>{team}</td>}<td><strong>{person.name}</strong><small>{person.number}</small></td><td>{person.roles.join(" · ")}</td><td>{num(person.teamPoints)}</td>
+export function ResultTable({ people }: { people: (Individual & { teamName?: string })[] }) {
+  const showTeam = people.some(person => person.teamName !== undefined);
+  return <div className="table-wrap"><table><thead><tr>{showTeam && <th>チーム</th>}<th>学生</th><th>担当役職</th><th>チーム / 40</th><th>役職 / 40</th><th>個人 / 20</th><th>総合 / 100</th><th>評価</th></tr></thead>
+    <tbody>{people.map(person => <tr key={person.studentId}>{showTeam && <td>{person.teamName}</td>}<td><strong>{person.name}</strong><small>{person.number}</small></td><td>{person.roles.join(" · ")}</td><td>{num(person.teamPoints)}</td>
       <td>{num(person.rolePoints)}</td><td>{num(person.individualPoints)}</td><td><strong>{num(person.total)}</strong></td><td>{person.rank ? <Badge tone="success">{person.rank}</Badge> : "—"}</td></tr>)}</tbody></table></div>;
 }
 

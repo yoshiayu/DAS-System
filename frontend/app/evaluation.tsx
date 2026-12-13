@@ -254,7 +254,7 @@ export function Comparison({ school,team,member,role,reportOnly }: { school:Scho
     <Panel title="学生別結果">{!reportOnly && <div className="form-grid mb-3"><Field label="氏名・学籍番号"><input value={search} onChange={event=>setSearch(event.target.value)}/></Field>
       <Field label="評価ランク"><select value={rank} onChange={event => setRank(event.target.value)}><option value="">すべて</option>{["S","A","B","C","D"].map(value=><option key={value}>{value}</option>)}</select></Field>
       <Field label="並び順"><select value={sort} onChange={event => setSort(event.target.value)}><option value="team">チーム順</option><option value="score">得点の高い順</option></select></Field></div>}
-    {people.length ? people.map(({view,person}) => <ResultTable key={person.studentId} people={[person]} team={view.teamName}/>) :
+    {people.length ? <ResultTable people={people.map(({view,person})=>({...person,teamName:view.teamName}))}/> :
       <Empty title="条件に合う評価がありません"/>}</Panel>
   </>;
 }
